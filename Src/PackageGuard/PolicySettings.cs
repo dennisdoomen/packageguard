@@ -104,6 +104,18 @@ public class PolicySettings
         [UsedImplicitly]
         public bool DenyWithoutRepository { get; set; }
 
+        /// <summary>
+        /// Gets or initializes whether packages that run npm install lifecycle scripts are denied.
+        /// </summary>
+        [UsedImplicitly]
+        public bool? DenyInstallScripts { get; init; }
+
+        /// <summary>
+        /// Gets or initializes exact package artifacts that are exempt from install-script denial.
+        /// </summary>
+        [UsedImplicitly]
+        public InstallScriptAllowListItem[] InstallScriptAllowList { get; init; } = [];
+
         [UsedImplicitly]
         public Dictionary<string, int> MinPackageAgeDays { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -179,14 +191,35 @@ public class PolicySettings
         public PolicySeverity? MinPackageAgeDaysSeverity { get; set; }
     }
 
-    public class WarnPolicyItem
+    public class InstallScriptAllowListItem
     {
+        /// <summary>
+        /// Gets or initializes the package name.
+        /// </summary>
         [UsedImplicitly]
-        public string[] Packages { get; set; } = [];
+        public string? Package { get; init; }
 
+        /// <summary>
+        /// Gets or initializes the exact package version.
+        /// </summary>
         [UsedImplicitly]
-        public string[] Licenses { get; set; } = [];
+        public string? Version { get; init; }
 
+        /// <summary>
+        /// Gets or initializes the exact package integrity hash. Mutually exclusive with <see cref="Resolved"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public string? Integrity { get; init; }
+
+        /// <summary>
+        /// Gets or initializes the exact resolved artifact URL. Mutually exclusive with <see cref="Integrity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public string? Resolved { get; init; }
+    }
+
+    public class WarnPolicyItem : PolicyItem
+    {
         [UsedImplicitly]
         public bool Prerelease { get; set; }
     }

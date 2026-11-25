@@ -156,6 +156,11 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
         target.DenyList.DenyUnsigned = source.DenyList.DenyUnsigned;
         target.DenyList.DenyDeprecated = source.DenyList.DenyDeprecated;
         target.DenyList.DenyWithoutRepository = source.DenyList.DenyWithoutRepository;
+        if (source.DenyList.DenyInstallScripts is { } denyInstallScripts)
+        {
+            target.DenyList.DenyInstallScripts = denyInstallScripts;
+        }
+        target.DenyList.InstallScriptAllowList.AddRange(source.DenyList.InstallScriptAllowList);
         foreach ((string ecosystem, int minAgeDays) in source.DenyList.MinPackageAgeDays)
         {
             target.DenyList.MinPackageAgeDays[ecosystem] = minAgeDays;
@@ -340,6 +345,9 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
         policy.DenyList.DenyUnsigned = settings.Deny.DenyUnsigned;
         policy.DenyList.DenyDeprecated = settings.Deny.DenyDeprecated;
         policy.DenyList.DenyWithoutRepository = settings.Deny.DenyWithoutRepository;
+        policy.DenyList.DenyInstallScripts = settings.Deny.DenyInstallScripts;
+        AddInstallScriptAllowList(policy.DenyList, settings.Deny.InstallScriptAllowList);
+
         foreach ((string ecosystem, int minAgeDays) in settings.Deny.MinPackageAgeDays)
         {
             policy.DenyList.MinPackageAgeDays[ecosystem] = minAgeDays;
@@ -398,5 +406,40 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
         policy.IgnoredFeeds = settings.IgnoredFeeds;
 
         return policy;
+    }
+
+    private static void AddInstallScriptAllowList(DenyList denyList,
+        PolicySettings.InstallScriptAllowListItem[] exceptions)
+    {
+        foreach (PolicySettings.InstallScriptAllowListItem exception in exceptions)
+        {
+            ValidateInstallScriptAllowListItem(exception);
+            denyList.InstallScriptAllowList.Add(new InstallScriptException(
+                exception.Package!,
+                exception.Version!,
+                exception.Integrity,
+                exception.Resolved));
+        }
+    }
+
+    private static void ValidateInstallScriptAllowListItem(PolicySettings.InstallScriptAllowListItem exception)
+    {
+        if (string.IsNullOrWhiteSpace(exception.Package))
+        {
+            throw new InvalidDataException("Every installScriptAllowList entry needs a package");
+        }
+
+        if (string.IsNullOrWhiteSpace(exception.Version))
+        {
+            throw new InvalidDataException("Every installScriptAllowList entry needs an exact version");
+        }
+
+        bool hasIntegrity = !string.IsNullOrWhiteSpace(exception.Integrity);
+        bool hasResolved = !string.IsNullOrWhiteSpace(exception.Resolved);
+        if (hasIntegrity == hasResolved)
+        {
+            throw new InvalidDataException(
+                "Every installScriptAllowList entry needs exactly one of integrity or resolved");
+        }
     }
 }
