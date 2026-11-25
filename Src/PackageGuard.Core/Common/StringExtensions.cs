@@ -1,9 +1,34 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 
 namespace PackageGuard.Core.Common;
 
 internal static class StringExtensions
 {
+    /// <summary>
+    /// Determines whether the specified text equals <paramref name="other"/>, ignoring case.
+    /// </summary>
+    public static bool EqualsIgnoreCase(this string? text, string? other)
+    {
+        return string.Equals(text, other, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Determines whether the specified text is <see langword="null"/> or empty.
+    /// </summary>
+    public static bool IsNullOrEmpty([NotNullWhen(false)] this string? text)
+    {
+        return string.IsNullOrEmpty(text);
+    }
+
+    /// <summary>
+    /// Determines whether the specified text is neither <see langword="null"/> nor empty.
+    /// </summary>
+    public static bool IsNotNullOrEmpty([NotNullWhen(true)] this string? text)
+    {
+        return !text.IsNullOrEmpty();
+    }
+
     /// <summary>
     /// Determines whether the specified text is <see langword="null"/>, empty, or consists only of white-space characters.
     /// </summary>

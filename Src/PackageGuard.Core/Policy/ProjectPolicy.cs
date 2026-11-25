@@ -9,6 +9,12 @@ namespace PackageGuard.Core.Policy;
 public class ProjectPolicy
 {
     /// <summary>
+    /// Gets or sets whether a NuGet source warning for this project fails the analysis. <see langword="null"/> means
+    /// that no configuration file set it, so a parent configuration decides, and the analysis only warns if none does.
+    /// </summary>
+    internal bool? FailOnNugetSourceWarnings { get; set; }
+
+    /// <summary>
     /// If specified, a list of packages, versions, and licenses that are allowed. Everything else is forbidden.
     /// </summary>
     /// <remarks>

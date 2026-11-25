@@ -21,6 +21,12 @@ public class CSharpProjectAnalysisStrategy(GetPolicyByProject getPolicyByProject
     private readonly ILogger logger = logger ?? NullLogger.Instance;
 
     /// <summary>
+    /// An optional callback that is invoked with the project path and its effective policy right before the NuGet
+    /// packages of that project are collected, so that its NuGet source configuration can be checked before restore.
+    /// </summary>
+    internal Action<string, ProjectPolicy>? OnNuGetProjectAnalyzed { get; init; }
+
+    /// <summary>
     /// Analyzes C# projects found at <paramref name="projectOrSolutionPath"/> for NuGet policy violations,
     /// collecting package metadata and checking each package against the configured allow/deny lists and license policies.
     /// </summary>
@@ -44,6 +50,7 @@ public class CSharpProjectAnalysisStrategy(GetPolicyByProject getPolicyByProject
                 ProjectPolicy policy = getPolicyByProject(projectPath);
                 policy.Validate();
 
+                OnNuGetProjectAnalyzed?.Invoke(projectPath, policy);
                 analyzer.IgnoredFeeds = policy.IgnoredFeeds;
 
                 await CollectPackagesFrom(projectPath, settings, packages, analyzer);

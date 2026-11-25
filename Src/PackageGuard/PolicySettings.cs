@@ -4,6 +4,13 @@ namespace PackageGuard;
 
 public class PolicySettings
 {
+    /// <summary>
+    /// Gets or sets whether a scan fails when the NuGet configuration allows nuget.org and another source to supply the
+    /// same package. When <see langword="null"/>, the setting is inherited from a parent configuration, or the scan only warns.
+    /// </summary>
+    [UsedImplicitly]
+    public bool? FailOnNugetSourceWarnings { get; set; }
+
     [UsedImplicitly]
     public AllowPolicyItem Allow { get; set; } = new();
 
