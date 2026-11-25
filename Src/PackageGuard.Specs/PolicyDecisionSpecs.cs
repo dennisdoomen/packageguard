@@ -300,6 +300,52 @@ public class PolicyDecisionSpecs
     }
 
     [TestMethod]
+    public void Denies_a_package_at_error_severity_when_it_also_matches_a_warning_level_gate_evaluated_first()
+    {
+        // Arrange
+        var denyList = new DenyList
+        {
+            MaxOverallRisk = 50,
+            MaxOverallRiskSeverity = PolicySeverity.Warning,
+            DenyKnownExploited = true
+        };
+        PackageInfo package = CreatePackage();
+        package.RiskScore = 75;
+        package.Vulnerabilities = [new OsvVulnerabilityRecord { Id = "GHSA-x", Aliases = ["CVE-2024-0001"], IsKnownExploited = true }];
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateRiskDeny(package);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue();
+        decision.Severity.Should().Be(PolicySeverity.Error);
+        decision.Reason.Should().Contain("CVE-2024-0001");
+    }
+
+    [TestMethod]
+    public void Stays_a_warning_when_every_matching_risk_gate_is_a_warning()
+    {
+        // Arrange
+        var denyList = new DenyList
+        {
+            MaxOverallRisk = 50,
+            MaxOverallRiskSeverity = PolicySeverity.Warning,
+            DenyUnsigned = true,
+            DenyUnsignedSeverity = PolicySeverity.Warning
+        };
+        PackageInfo package = CreatePackage();
+        package.RiskScore = 75;
+        package.IsPackageSigned = false;
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateRiskDeny(package);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue();
+        decision.Severity.Should().Be(PolicySeverity.Warning);
+    }
+
+    [TestMethod]
     public void HasRiskPolicies_is_false_for_a_plain_deny_list()
     {
         new DenyList().HasRiskPolicies.Should().BeFalse();
@@ -546,5 +592,35 @@ public class PolicyDecisionSpecs
 
         // Assert
         decision.Resolution.Should().Contain("vulnerabilityExceptions");
+    }
+
+    [TestMethod]
+    public void An_explicit_rule_severity_overrides_the_policy_wide_default_severity()
+    {
+        // Arrange
+        var policy = new ProjectPolicy { Severity = PolicySeverity.Warning };
+
+        // Act & Assert
+        policy.ResolveSeverity(PolicySeverity.Error).Should().Be(PolicySeverity.Error);
+    }
+
+    [TestMethod]
+    public void An_unset_rule_severity_falls_back_to_the_policy_wide_default_severity()
+    {
+        // Arrange
+        var policy = new ProjectPolicy { Severity = PolicySeverity.Warning };
+
+        // Act & Assert
+        policy.ResolveSeverity(null).Should().Be(PolicySeverity.Warning);
+    }
+
+    [TestMethod]
+    public void Severity_resolution_defaults_to_error_when_nothing_is_set()
+    {
+        // Arrange
+        var policy = new ProjectPolicy();
+
+        // Act & Assert
+        policy.ResolveSeverity(null).Should().Be(PolicySeverity.Error);
     }
 }

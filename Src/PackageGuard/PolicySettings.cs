@@ -1,7 +1,13 @@
+using PackageGuard.Core.Policy;
 using JetBrains.Annotations;
 
 namespace PackageGuard;
 
+/// <summary>
+/// The raw shape of the <c>settings</c> section of a PackageGuard configuration file, as <see cref="ConfigurationLoader"/>
+/// binds it from JSON. <see cref="ConfigurationLoader"/> converts an instance of this class into the <see cref="ProjectPolicy"/>
+/// the rest of the analysis works with.
+/// </summary>
 public class PolicySettings
 {
     /// <summary>
@@ -10,6 +16,14 @@ public class PolicySettings
     /// </summary>
     [UsedImplicitly]
     public bool? FailOnNugetSourceWarnings { get; set; }
+
+    /// <summary>
+    /// Gets or sets the default severity for policy violations. <see langword="null"/> means the default
+    /// of <see cref="PolicySeverity.Error"/> applies unless <see cref="PolicyItem.Severity"/> or one of the
+    /// deny list's risk-gate <c>*Severity</c> properties overrides it for a specific rule.
+    /// </summary>
+    [UsedImplicitly]
+    public PolicySeverity? Severity { get; set; }
 
     [UsedImplicitly]
     public AllowPolicyItem Allow { get; set; } = new();
@@ -29,8 +43,19 @@ public class PolicySettings
     [UsedImplicitly]
     public string[] IgnoredFeeds { get; set; } = [];
 
+    /// <summary>
+    /// The settings shared by the <c>allow</c> and <c>deny</c> sections: the packages and licenses the section
+    /// matches, and the severity a match resolves to.
+    /// </summary>
     public class PolicyItem
     {
+        /// <summary>
+        /// Gets or sets the severity for a match against this section. <see langword="null"/> falls back to the
+        /// policy-wide <see cref="PolicySettings.Severity"/>, and then to <see cref="PolicySeverity.Error"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? Severity { get; set; }
+
         [UsedImplicitly]
         public string[] Packages { get; set; } = [];
 
@@ -81,10 +106,87 @@ public class PolicySettings
 
         [UsedImplicitly]
         public Dictionary<string, int> MinPackageAgeDays { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="MaxOverallRisk"/> match. <see langword="null"/> falls back
+        /// to <see cref="PolicyItem.Severity"/>, then the policy-wide <see cref="PolicySettings.Severity"/>, then
+        /// <see cref="PolicySeverity.Error"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? MaxOverallRiskSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="MaxLegalRisk"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? MaxLegalRiskSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="MaxSecurityRisk"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? MaxSecurityRiskSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="MaxOperationalRisk"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? MaxOperationalRiskSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="MaxOsvSeverityScore"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? MaxOsvSeverityScoreSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="DenyKnownExploited"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? DenyKnownExploitedSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="DenyUnsigned"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? DenyUnsignedSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="DenyDeprecated"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? DenyDeprecatedSeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="DenyWithoutRepository"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? DenyWithoutRepositorySeverity { get; set; }
+
+        /// <summary>
+        /// Gets or sets the severity for a <see cref="MinPackageAgeDays"/> match. Falls back the same way as
+        /// <see cref="MaxOverallRiskSeverity"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public PolicySeverity? MinPackageAgeDaysSeverity { get; set; }
     }
 
-    public class WarnPolicyItem : PolicyItem
+    public class WarnPolicyItem
     {
+        [UsedImplicitly]
+        public string[] Packages { get; set; } = [];
+
+        [UsedImplicitly]
+        public string[] Licenses { get; set; } = [];
+
         [UsedImplicitly]
         public bool Prerelease { get; set; }
     }

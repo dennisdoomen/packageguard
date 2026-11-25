@@ -154,8 +154,15 @@ internal sealed class RiskAnalysisPipeline(ILogger logger, GetPolicyByProject ge
                 continue;
             }
 
+            // Each decision is already resolved against the policy of the project that produced it, so an
+            // error-level denial from one referencing project is never hidden by a warning-level match from
+            // another: among the matches, the first with error severity wins.
             PolicyDecision[] decisions = EvaluateRiskDenyRules(package);
-            PolicyDecision? denial = decisions.FirstOrDefault(decision => decision.IsMatch);
+            PolicyDecision? denial = decisions
+                .Where(decision => decision.IsMatch)
+                .OrderBy(decision => decision.Severity)
+                .FirstOrDefault();
+
             if (denial is not null)
             {
                 violations.Add(PolicyViolation.FromDecision(package, package.Projects.ToArray(), denial));

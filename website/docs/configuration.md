@@ -197,6 +197,27 @@ Here's a summary of the version-range notations:
 
 ## Warnings instead of build failures
 
+Set `settings.severity` to `"warning"` to report every non-malicious policy violation as a warning and keep the exit code at `0`.
+Set `allow.severity` or `deny.severity` to change the severity of an entire section.
+Individual deny risk gates also accept a matching `*Severity` setting, such as `"maxOverallRiskSeverity": "warning"`.
+
+A more specific severity always overrides a less specific one: a risk gate's own `*Severity` setting overrides `deny.severity`, which overrides `settings.severity`. For example:
+
+```json
+{
+    "settings": {
+        "severity": "warning",
+        "deny": {
+            "packages": ["Some.Risky.Package"],
+            "maxOverallRisk": 70,
+            "maxOverallRiskSeverity": "error"
+        }
+    }
+}
+```
+
+Here every policy violation is a warning by default, including denying `Some.Risky.Package` by name, but a package that exceeds the overall risk score of 70 still fails the build.
+
 A `warn` section works like `deny` for `packages`, `licenses` and `prerelease`. A match only logs a warning instead of failing the build. A `deny` match always takes precedence over a `warn` match on the same package.
 
 ```json

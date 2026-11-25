@@ -342,15 +342,25 @@ namespace PackageGuard.Core.Policy
     {
         public DenyList() { }
         public bool DenyDeprecated { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? DenyDeprecatedSeverity { get; set; }
         public bool DenyKnownExploited { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? DenyKnownExploitedSeverity { get; set; }
         public bool DenyUnsigned { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? DenyUnsignedSeverity { get; set; }
         public bool DenyWithoutRepository { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? DenyWithoutRepositorySeverity { get; set; }
         public double? MaxLegalRisk { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? MaxLegalRiskSeverity { get; set; }
         public double? MaxOperationalRisk { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? MaxOperationalRiskSeverity { get; set; }
         public double? MaxOsvSeverityScore { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? MaxOsvSeverityScoreSeverity { get; set; }
         public double? MaxOverallRisk { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? MaxOverallRiskSeverity { get; set; }
         public double? MaxSecurityRisk { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? MaxSecurityRiskSeverity { get; set; }
         public System.Collections.Generic.Dictionary<string, int> MinPackageAgeDays { get; }
+        public PackageGuard.Core.Policy.PolicySeverity? MinPackageAgeDaysSeverity { get; set; }
         public bool Prerelease { get; set; }
     }
     public delegate PackageGuard.Core.Policy.ProjectPolicy GetPolicyByProject(string projectPath);
@@ -360,6 +370,7 @@ namespace PackageGuard.Core.Policy
         public System.Collections.Generic.Dictionary<string, string> LicenseSourceFiles { get; }
         public System.Collections.Generic.List<string> Licenses { get; set; }
         public System.Collections.Generic.List<PackageGuard.Core.Policy.PackageSelector> Packages { get; set; }
+        public PackageGuard.Core.Policy.PolicySeverity? Severity { get; set; }
     }
     public class PackageSelector
     {
@@ -368,6 +379,11 @@ namespace PackageGuard.Core.Policy
         public string Id { get; set; }
         public string? SourceFile { get; init; }
         public string? VersionRange { get; set; }
+    }
+    public enum PolicySeverity
+    {
+        Error = 0,
+        Warning = 1,
     }
     public class PolicyViolation : System.IEquatable<PackageGuard.Core.Policy.PolicyViolation>
     {
@@ -391,6 +407,7 @@ namespace PackageGuard.Core.Policy
         public PackageGuard.Core.Policy.DenyList DenyList { get; init; }
         public string[] IgnoredFeeds { get; set; }
         public System.Collections.Generic.List<PackageGuard.Core.Policy.RiskException> RiskExceptions { get; init; }
+        public PackageGuard.Core.Policy.PolicySeverity? Severity { get; set; }
         public System.Collections.Generic.List<PackageGuard.Core.Policy.VulnerabilityException> VulnerabilityExceptions { get; }
         public PackageGuard.Core.Policy.WarnList WarnList { get; init; }
         public void Validate() { }
