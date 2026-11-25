@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using PackageGuard.Core;
 using PackageGuard.Core.Package;
+using PackageGuard.Core.Policy;
 using Pathy;
 
 namespace PackageGuard;
@@ -29,12 +30,33 @@ internal static class RiskSarifReportWriter
     private const string MaliciousPackageRuleId = "packageguard/malicious-package";
 
     /// <summary>
+    /// SARIF rule ID for a policy (allow/deny/warn list) violation that isn't already covered by a risk-score result.
+    /// </summary>
+    private const string PolicyViolationRuleId = "packageguard/policy-violation";
+
+    /// <summary>
     /// Builds a SARIF JSON string reporting all packages with a risk score of 30 or above,
     /// using the project at <paramref name="projectPath"/> as the artifact location reference.
     /// </summary>
-    public static string BuildSarif(string projectPath, IReadOnlyCollection<PackageInfo> packages)
+    public static string BuildSarif(
+        string projectPath,
+        IReadOnlyCollection<PackageInfo> packages,
+        IReadOnlyCollection<PolicyViolation>? violations = null)
     {
         string locationPath = ResolveLocationPath(projectPath);
+
+        // Packages already reported through the malicious or risk-score path carry their policy severity as
+        // a downgrade to that result (see IsWarningOnly) instead of a separate entry. Every other policy
+        // violation - typically an allow/deny/warn match on a package whose risk score is below 30 - would
+        // otherwise never show up in SARIF at all, so it gets its own result here.
+        HashSet<string> riskReportedPackageKeys = packages
+            .Where(package => package.MaliciousAdvisoryIds.Length > 0 || package.RiskScore >= 30)
+            .Select(CreatePackageMatchKey)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        PolicyViolation[] uncoveredViolations = (violations ?? [])
+            .Where(violation => !violation.IsMalicious && !riskReportedPackageKeys.Contains(CreatePackageMatchKey(violation)))
+            .ToArray();
 
         var sarif = new SarifLog
         {
@@ -64,7 +86,12 @@ internal static class RiskSarifReportWriter
                                     HighRiskRuleId,
                                     "High package risk",
                                     "PackageGuard identified a package with a high overall risk score.",
-                                    "9.0")
+                                    "9.0"),
+                                CreateRule(
+                                    PolicyViolationRuleId,
+                                    "Policy violation",
+                                    "PackageGuard identified a package that violates an allow, deny or warn policy rule.",
+                                    "8.0")
                             ]
                         }
                     },
@@ -73,13 +100,72 @@ internal static class RiskSarifReportWriter
                         .Select(package => CreateMaliciousResult(locationPath, package))
                         .Concat(packages
                             .Where(package => package.RiskScore >= 30)
-                            .Select(package => CreateResult(locationPath, package)))
+                            .Select(package => CreateResult(locationPath, package, IsWarningOnly(violations, package))))
+                        .Concat(uncoveredViolations.Select(violation => CreatePolicyViolationResult(locationPath, violation)))
                         .ToArray()
                 }
             ]
         };
 
         return JsonSerializer.Serialize(sarif, SerializerOptions);
+    }
+
+    /// <summary>
+    /// Returns a case-insensitive key identifying a package by name, version and feed, used to match a
+    /// <see cref="PolicyViolation"/> back to the <see cref="PackageInfo"/> it was raised for.
+    /// </summary>
+    private static string CreatePackageMatchKey(PackageInfo package) => $"{package.Name}|{package.Version}|{package.SourceUrl}";
+
+    private static string CreatePackageMatchKey(PolicyViolation violation) => $"{violation.PackageId}|{violation.Version}|{violation.FeedUrl}";
+
+    /// <summary>
+    /// Determines whether <paramref name="package"/> has at least one matching violation (by name, version and
+    /// feed) and every one of them is a warning, meaning its risk-score result should be downgraded to the
+    /// SARIF <c>warning</c> level even though its risk zone would otherwise report <c>error</c>.
+    /// </summary>
+    private static bool IsWarningOnly(IReadOnlyCollection<PolicyViolation>? violations, PackageInfo package)
+    {
+        if (violations is null)
+        {
+            return false;
+        }
+
+        PolicyViolation[] matches = violations
+            .Where(violation => CreatePackageMatchKey(violation).Equals(CreatePackageMatchKey(package), StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        return matches.Length > 0 && matches.All(violation => violation.IsWarning);
+    }
+
+    /// <summary>
+    /// Creates a SARIF result for a policy violation whose package isn't already reported through the
+    /// malicious or risk-score path, using the violation's own reason and effective severity.
+    /// </summary>
+    private static SarifResult CreatePolicyViolationResult(string locationPath, PolicyViolation violation)
+    {
+        return new SarifResult
+        {
+            RuleId = PolicyViolationRuleId,
+            Level = violation.IsWarning ? "warning" : "error",
+            Message = new SarifMessage
+            {
+                Text = $"{violation.PackageId} {violation.Version} violates policy: {violation.Reason}. " +
+                       $"Used by: {string.Join(", ", violation.Projects)}."
+            },
+            PartialFingerprints = new Dictionary<string, string>
+            {
+                ["package"] = $"{violation.FeedName}|{violation.PackageId}|{violation.Version}|policy"
+            },
+            Properties = new Dictionary<string, object>
+            {
+                ["packageName"] = violation.PackageId,
+                ["packageVersion"] = violation.Version,
+                ["source"] = violation.FeedName,
+                ["usedBy"] = violation.Projects,
+                ["reason"] = violation.Reason
+            },
+            Locations = CreateLocations(locationPath)
+        };
     }
 
     /// <summary>
@@ -165,7 +251,7 @@ internal static class RiskSarifReportWriter
     /// <summary>
     /// Creates a SARIF result entry for a single package, including risk message, fingerprint, properties, and location.
     /// </summary>
-    private static SarifResult CreateResult(string locationPath, PackageInfo package)
+    private static SarifResult CreateResult(string locationPath, PackageInfo package, bool isWarning = false)
     {
         string riskZone = package.RiskScore >= 60 ? "High" : "Medium";
         string ruleId = riskZone == "High" ? HighRiskRuleId : MediumRiskRuleId;
@@ -208,7 +294,7 @@ internal static class RiskSarifReportWriter
         return new SarifResult
         {
             RuleId = ruleId,
-            Level = riskZone == "High" ? "error" : "warning",
+            Level = isWarning || riskZone == "Medium" ? "warning" : "error",
             Message = new SarifMessage
             {
                 Text =

@@ -218,17 +218,44 @@ public sealed class ExplainCommand(ILogger logger) : AsyncCommand<ExplainCommand
                 }
                 : policy.DenyList.EvaluateRiskDeny(package);
 
-            bool isViolation = !allowDecision.IsMatch || denyDecision.IsMatch || riskDenyDecision.IsMatch;
-
-            string status = isViolation ? "DENIED" : "ALLOWED";
-            string statusColor = isViolation ? "red1" : "green3_1";
-
-            PolicyDecision decisive = denyDecision.IsMatch ? denyDecision
-                : riskDenyDecision.IsMatch ? riskDenyDecision
-                : allowDecision;
-
-            if (!isViolation)
+            List<PolicyDecision> matches = new();
+            if (denyDecision.IsMatch)
             {
+                matches.Add(denyDecision);
+            }
+
+            if (riskDenyDecision.IsMatch)
+            {
+                matches.Add(riskDenyDecision);
+            }
+
+            if (!allowDecision.IsMatch)
+            {
+                matches.Add(allowDecision);
+            }
+
+            bool isViolation = matches.Count > 0;
+
+            // The explain output must agree with how the analyze command labels the same package, so a
+            // violation is only shown as WARNING when every matching rule (deny, risk-deny and allow-mismatch
+            // combined) resolved to warning severity; an error-severity match always wins.
+            string status;
+            string statusColor;
+            PolicyDecision decisive;
+
+            if (isViolation)
+            {
+                decisive = matches.OrderBy(decision => decision.Severity).First();
+                bool allWarnings = matches.All(decision => decision.Severity == PolicySeverity.Warning);
+                status = allWarnings ? "WARNING" : "DENIED";
+                statusColor = allWarnings ? "yellow1" : "red1";
+            }
+            else
+            {
+                status = "ALLOWED";
+                statusColor = "green3_1";
+                decisive = allowDecision;
+
                 PolicyDecision warnDecision = policy.WarnList.EvaluateWarn(package);
                 if (warnDecision.IsMatch)
                 {
