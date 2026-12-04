@@ -392,7 +392,7 @@ internal sealed class GitHubApiClient : IDisposable
 
         if (IsThrottled(response))
         {
-            return GitHubAttemptResult.Throttled(ReadRetryAfter(response));
+            return GitHubAttemptResult.Throttled(ReadRetryAfter(response), isPrimaryLimitExhausted: ReadRemaining(response) == 0);
         }
 
         if ((int)response.StatusCode >= 500)
@@ -418,8 +418,9 @@ internal sealed class GitHubApiClient : IDisposable
             return true;
         }
 
-        TimeSpan delay = result.RetryAfter ?? rateLimit.TimeUntilReset(DateTimeOffset.UtcNow) ??
-            TimeSpan.FromSeconds(attempt * 2);
+        TimeSpan delay = result.RetryAfter
+            ?? (result.IsPrimaryLimitExhausted ? rateLimit.TimeUntilReset(DateTimeOffset.UtcNow) : null)
+            ?? TimeSpan.FromSeconds(attempt * 2);
 
         if (delay > MaxThrottleWait)
         {
@@ -496,23 +497,18 @@ internal sealed class GitHubApiClient : IDisposable
     }
 
     /// <summary>
-    /// Returns <see langword="true"/> when the response signals a primary or secondary rate limit rather than a
-    /// permission problem. Both arrive as <c>403</c> or <c>429</c>, distinguished by the rate limit headers.
+    /// Returns <see langword="true"/> when the response signals GitHub's primary or secondary rate limit, which
+    /// arrive as <c>429</c> or <c>403</c>.
     /// </summary>
-    private static bool IsThrottled(HttpResponseMessage response)
-    {
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
-        {
-            return true;
-        }
-
-        if (response.StatusCode != HttpStatusCode.Forbidden)
-        {
-            return false;
-        }
-
-        return response.Headers.Contains("retry-after") || ReadRemaining(response) == 0;
-    }
+    /// <remarks>
+    /// GitHub answers a private or otherwise inaccessible repository with <c>404</c>, not <c>403</c>, on the
+    /// read-only endpoints this client calls, so a genuine permission failure never reaches this method. Any
+    /// <c>403</c> that does is therefore the secondary (abuse/concurrency) rate limit, which -- unlike the primary
+    /// limit -- does not reliably carry a <c>retry-after</c> header or an <c>x-ratelimit-remaining: 0</c> header to
+    /// confirm it.
+    /// </remarks>
+    private static bool IsThrottled(HttpResponseMessage response) =>
+        response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden;
 
     /// <summary>
     /// Reads the <c>retry-after</c> header as a delay, when present.
@@ -557,7 +553,13 @@ internal sealed class GitHubApiClient : IDisposable
     /// <param name="Body">The response body when the attempt succeeded.</param>
     /// <param name="WasThrottled">Indicates that GitHub rejected the attempt because of a rate limit.</param>
     /// <param name="RetryAfter">The delay GitHub asked the caller to wait, when it supplied one.</param>
-    private sealed record GitHubAttemptResult(bool IsFinal, string? Body, bool WasThrottled, TimeSpan? RetryAfter)
+    /// <param name="IsPrimaryLimitExhausted">
+    /// Indicates that the response itself reported the primary budget as spent, so the primary window's reset time
+    /// is a reliable fallback delay. Without this, a <c>403</c> for the secondary rate limit -- which does not
+    /// report a spent primary budget -- would otherwise be made to wait for the unrelated primary reset.
+    /// </param>
+    private sealed record GitHubAttemptResult(bool IsFinal, string? Body, bool WasThrottled, TimeSpan? RetryAfter,
+        bool IsPrimaryLimitExhausted = false)
     {
         /// <summary>
         /// Creates a result that ends the retry loop.
@@ -572,6 +574,7 @@ internal sealed class GitHubApiClient : IDisposable
         /// <summary>
         /// Creates a result asking for another attempt once the rate limit clears.
         /// </summary>
-        public static GitHubAttemptResult Throttled(TimeSpan? retryAfter) => new(false, null, true, retryAfter);
+        public static GitHubAttemptResult Throttled(TimeSpan? retryAfter, bool isPrimaryLimitExhausted) =>
+            new(false, null, true, retryAfter, isPrimaryLimitExhausted);
     }
 }
