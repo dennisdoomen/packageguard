@@ -11,12 +11,12 @@
         <PackageOutputPath>../../Artifacts/</PackageOutputPath>
         <Authors>Dennis Doomen</Authors>
         <PackageDescription>
-          PackageGuard is a fully open-source tool to scan the NuGet, NPM, PNPM and Yarn dependencies of your codebase against a deny- or allowlist to control the open-source licenses that you want to allow or certain versions of certain packages you want to enforce or avoid. See https://packageguard.org for the documentation.
+          PackageGuard is a fully open-source CLI tool that scans the NuGet, npm, pnpm and Yarn dependencies of your codebase. It enforces allow- and deny-lists for licenses, packages and versions, scores the legal, security and operational risk of every package, can block vulnerable and malicious packages, and generates CycloneDX or SPDX SBOMs. See https://packageguard.org for the documentation.
         </PackageDescription>
         <PackageProjectUrl>https://packageguard.org</PackageProjectUrl>
         <RepositoryUrl>https://github.com/dennisdoomen/packageguard</RepositoryUrl>
         <RepositoryType>git</RepositoryType>
-        <PackageTags>nuget;tooling;licenses;versioning</PackageTags>
+        <PackageTags>nuget;npm;tooling;licenses;license-compliance;supply-chain;security;vulnerabilities;sbom;cyclonedx;spdx;sarif</PackageTags>
         <PackageIcon>PackageIcon.png</PackageIcon>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageReadmeFile>Readme.md</PackageReadmeFile>
