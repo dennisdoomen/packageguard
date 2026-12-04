@@ -56,12 +56,16 @@ PackageGuard is a fully open-source CLI tool that keeps your open-source supply 
 
 At a glance, PackageGuard can:
 
-- Scan **NuGet, npm, pnpm and Yarn** dependencies across an entire solution or codebase in one run, direct and transitive alike
-- **Scaffold a starting configuration** (`packageguard init`) from the licenses actually found in your repository, flagging copyleft licenses and suggesting a policy that fits whether your software is proprietary, SaaS, or open source
+- Scan **NuGet, npm, pnpm and Yarn** dependencies across an entire solution or codebase in one run, direct and transitive alike, or limit a run to one ecosystem with `--nuget` or `--npm`
+- Restore from **private NuGet feeds** that use package source mapping, and warn when your NuGet source mappings let nuget.org and another feed supply the same package
+- **Scaffold a starting configuration** (`packageguard init`) from the licenses actually found in your repository, flagging copyleft licenses and suggesting a policy that fits whether your software is proprietary, SaaS, or open source. Add `--risk-gates` to include risk-based deny rules as well
+- Run **without a configuration file**, using a default policy that only allows permissive licenses
 - Enforce **allow- and deny-lists** for open-source licenses (including SPDX expressions such as `MIT OR Apache-2.0`), specific packages, and package versions, discovered **hierarchically** across solution-, project- and repository-level configuration files
+- Edit that configuration with completion and typo checks in Visual Studio Code, Visual Studio and Rider, through a published **JSON schema**
+- **Suggest how to resolve** each policy violation, right below the violation in the console output
 - Resolve **licenses** from NuGet/npm metadata, GitHub repositories, and downloaded license text through a chain of fetchers, falling back gracefully when a source doesn't have an answer
 - **Explain** a single package on demand (`packageguard explain <package>`, with fuzzy name matching) - its dependency path, how its version was resolved, the exact policy rule and configuration file that allowed or denied it, and its risk breakdown
-- Find **redundant package references** and **version conflicts** across projects (`packageguard dependencies`), offline and without touching your policy
+- Find **redundant package references** and **version conflicts** across projects (`packageguard dependencies`), offline and without touching your policy. Use `--severity error` to fail the build on findings and `--exclude` to ignore specific packages
 - Score every package's **risk** across three dimensions - Legal, Security and Operational - via `--report-risk`, weighing signals such as license compatibility, known vulnerabilities (OSV, with EPSS and CISA KEV exploit data), maintainer activity, package signing, release cadence, and dozens more
 - **Gate policies on that risk data**, not just package identity: deny packages by overall or per-dimension risk score, OSV severity, known-exploited (CISA KEV) vulnerabilities, unsigned/deprecated/repository-less status, or minimum package age per ecosystem, with documented, expiring exceptions for accepted-risk packages and a `warn`-only mode (`--treat-deny-as-warning`) for phasing in new rules
 - **Block known malicious packages** (OSV `MAL-` advisories) in every risk run, and report vulnerabilities on their own in the HTML report, where each one can be marked as not applicable with a reason and a review date
