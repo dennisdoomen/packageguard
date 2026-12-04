@@ -439,6 +439,51 @@ public class ConfigurationLoaderSpecs
     }
 
     [TestMethod]
+    public void Caches_the_policy_per_project_when_discovering_configuration_files()
+    {
+        // Arrange
+        var projectDir = tempDir / "MyProject";
+        projectDir.CreateDirectoryRecursively();
+        File.WriteAllText(projectDir / "packageguard.config.json",
+            """{"settings":{"allow":{"licenses":["MIT"]}}}""");
+
+        var loggingProvider = new InMemoryLoggerProvider();
+        var loader = new ConfigurationLoader(loggingProvider.CreateLogger(""));
+        GetPolicyByProject getPolicy = loader.CreatePolicyResolver(configPath: null);
+
+        // Act: resolve the same project twice, as happens once per package during analysis
+        getPolicy(projectDir);
+        getPolicy(projectDir);
+
+        // Assert: the configuration files were only read and parsed on the first call
+        loggingProvider.Logs.Select(x => x.Message)
+            .Count(message => message.Contains("Looking for configuration files"))
+            .Should().Be(1);
+    }
+
+    [TestMethod]
+    public void Caches_the_policy_once_for_every_project_when_using_an_explicit_config_path()
+    {
+        // Arrange
+        string path = Path.Combine(tempDir, "explicit.json");
+        File.WriteAllText(path, """{"settings":{"allow":{"licenses":["MIT"]}}}""");
+
+        var loggingProvider = new InMemoryLoggerProvider();
+        var loader = new ConfigurationLoader(loggingProvider.CreateLogger(""));
+        GetPolicyByProject getPolicy = loader.CreatePolicyResolver(path);
+
+        // Act: resolve several distinct projects, as happens once per package per project during analysis
+        getPolicy("First.csproj");
+        getPolicy("Second.csproj");
+        getPolicy("Third.csproj");
+
+        // Assert: the explicit configuration file was only read and parsed once for the whole run
+        loggingProvider.Logs.Select(x => x.Message)
+            .Count(message => message.Contains("Loading the policies from"))
+            .Should().Be(1);
+    }
+
+    [TestMethod]
     public void Uses_the_default_policy_if_neither_a_config_path_nor_a_config_file_exists()
     {
         // Arrange

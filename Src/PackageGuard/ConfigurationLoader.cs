@@ -14,9 +14,32 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
     /// Creates the function that resolves the policy for a project. Without a <paramref name="configPath"/>, the
     /// configuration files are discovered for each project. Otherwise that one file applies to every project.
     /// </summary>
+    /// <remarks>
+    /// The returned delegate is called once per project per package during analysis, so it caches every policy
+    /// it resolves. Without this, a run with hundreds of packages would re-read and re-parse the same
+    /// configuration file (or files) from disk, and re-log "Loading the policies from ..." or "Appending the
+    /// policies from ...", hundreds of times over.
+    /// </remarks>
     public GetPolicyByProject CreatePolicyResolver(string? configPath)
     {
-        return configPath is null ? GetEffectiveConfigurationForProject : _ => GetConfigurationFromConfigPath(configPath);
+        if (configPath is not null)
+        {
+            ProjectPolicy policy = GetConfigurationFromConfigPath(configPath);
+            return _ => policy;
+        }
+
+        var policiesByProject = new Dictionary<string, ProjectPolicy>(StringComparer.OrdinalIgnoreCase);
+
+        return projectPath =>
+        {
+            if (!policiesByProject.TryGetValue(projectPath, out ProjectPolicy? policy))
+            {
+                policy = GetEffectiveConfigurationForProject(projectPath);
+                policiesByProject[projectPath] = policy;
+            }
+
+            return policy;
+        };
     }
 
     /// <summary>
