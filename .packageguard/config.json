@@ -141,6 +141,10 @@
                 "reason": "Actively maintained, widely-used dependency; operational risk score reflects generic release-cadence heuristics rather than an actual concern. Accepted when MaxOperationalRisk gating was introduced."
             },
             {
+                "package": "Serilog.Extensions.Logging",
+                "reason": "Actively maintained, widely-used dependency; operational risk score reflects generic release-cadence heuristics rather than an actual concern, same as the other Serilog packages below."
+            },
+            {
                 "package": "Serilog.Formatting.Compact",
                 "reason": "Actively maintained, widely-used dependency; operational risk score reflects generic release-cadence heuristics rather than an actual concern. Accepted when MaxOperationalRisk gating was introduced."
             },
