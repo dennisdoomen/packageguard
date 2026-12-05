@@ -65,6 +65,25 @@ public class GitHubWorkflowFileCollectorSpecs
     }
 
     [TestMethod]
+    public async Task Keeps_the_signals_of_a_repository_with_a_workflow_that_github_cannot_parse()
+    {
+        // Arrange
+        var handler = new ScriptedHttpMessageHandler((request, _) =>
+            request.RequestUri!.ToString().Contains("/contents/.github/workflows?")
+                ? ScriptedResponse.Json("""[{"path":".github/workflows/answer.yml"}]""")
+                : Workflow("jobs:\n  answer:\n    steps:\n      - run: |\n          dotnet test\nUnindented text\n"));
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+
+        // Act
+        Tracked<GitHubWorkflowFileSignals> result =
+            await new GitHubWorkflowFileCollector(client).CollectAsync(Repository, [".github"]);
+
+        // Assert
+        result.IsComplete.Should().BeTrue("GitHub rejects the workflow too, so it cannot call a reusable workflow");
+        result.Value.HasTestSignal.Should().BeTrue();
+    }
+
+    [TestMethod]
     public async Task Limits_the_number_of_reusable_workflows_fetched()
     {
         var handler = new ScriptedHttpMessageHandler((request, _) =>
