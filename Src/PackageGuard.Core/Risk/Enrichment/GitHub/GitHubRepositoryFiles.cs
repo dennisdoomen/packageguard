@@ -5,7 +5,10 @@ using static PackageGuard.Core.Common.JsonElementReader;
 
 namespace PackageGuard.Core.Risk.Enrichment.GitHub;
 
-/// <summary>Reads the files of a GitHub repository through the contents and commits APIs.</summary>
+/// <summary>
+/// Reads the files of a GitHub repository from its snapshot when that holds them, and otherwise through the contents
+/// and commits APIs.
+/// </summary>
 internal sealed class GitHubRepositoryFiles
 {
     private readonly GitHubApiClient apiClient;
@@ -18,7 +21,14 @@ internal sealed class GitHubRepositoryFiles
     }
 
     /// <summary>Lists filenames in the repository root directory.</summary>
-    public async Task<string[]> GetRootFilesAsync(GitHubRepositoryContext repository)
+    public Task<string[]> GetRootFilesAsync(GitHubRepositoryContext repository)
+    {
+        return repository.Snapshot is not null
+            ? Task.FromResult(repository.Snapshot.RootEntryNames.ToArray())
+            : FetchRootFilesAsync(repository);
+    }
+
+    private async Task<string[]> FetchRootFilesAsync(GitHubRepositoryContext repository)
     {
         using JsonDocument? contents = await apiClient.GetJsonAsync(
             $"{repository.ApiRoot}/contents?ref={repository.EscapedDefaultBranch}",
@@ -36,8 +46,19 @@ internal sealed class GitHubRepositoryFiles
             .ToArray();
     }
 
+    /// <summary>
+    /// Returns the content of a file, from the repository snapshot when it holds the file, or an empty string when
+    /// the file does not exist or could not be read.
+    /// </summary>
+    public Task<string> TryGetContentAsync(GitHubRepositoryContext repository, string path)
+    {
+        return repository.Snapshot is { } snapshot && snapshot.TryGetText(path, out string text)
+            ? Task.FromResult(text)
+            : TryFetchContentAsync(repository, path);
+    }
+
     /// <summary>Fetches and decodes the base64-encoded content of a file via the GitHub contents API.</summary>
-    public async Task<string> TryGetContentAsync(GitHubRepositoryContext repository, string path)
+    private async Task<string> TryFetchContentAsync(GitHubRepositoryContext repository, string path)
     {
         try
         {
@@ -63,10 +84,21 @@ internal sealed class GitHubRepositoryFiles
     }
 
     /// <summary>
-    /// Returns the date of the most recent commit that touched the given file path. This only refines a signal, so
+    /// Returns the date of the most recent commit that touched the given file path, from the repository snapshot when
+    /// it holds that date.
+    /// </summary>
+    public Task<DateTimeOffset?> TryGetLatestCommitDateAsync(GitHubRepositoryContext repository, string path)
+    {
+        return repository.Snapshot is { } snapshot && snapshot.TryGetLatestCommitDate(path, out DateTimeOffset? date)
+            ? Task.FromResult(date)
+            : TryFetchLatestCommitDateAsync(repository, path);
+    }
+
+    /// <summary>
+    /// Fetches the date of the most recent commit that touched the given file path. This only refines a signal, so
     /// the request is dropped once the rate limit budget runs low.
     /// </summary>
-    public async Task<DateTimeOffset?> TryGetLatestCommitDateAsync(GitHubRepositoryContext repository, string path)
+    private async Task<DateTimeOffset?> TryFetchLatestCommitDateAsync(GitHubRepositoryContext repository, string path)
     {
         try
         {

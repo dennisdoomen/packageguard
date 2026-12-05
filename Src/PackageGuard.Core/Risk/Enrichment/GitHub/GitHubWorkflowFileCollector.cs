@@ -47,34 +47,23 @@ internal sealed class GitHubWorkflowFileCollector
             : Task.FromResult(new Tracked<GitHubWorkflowFileSignals>(DetectSignals(string.Empty, string.Empty, rootFiles), true));
     }
 
+    /// <summary>
+    /// Selects the workflow files that are read out of the given paths in <c>.github/workflows</c>.
+    /// </summary>
+    public static IEnumerable<string> SelectWorkflowSample(IEnumerable<string> workflowPaths) =>
+        workflowPaths.Where(IsYamlFile).Take(WorkflowFileSampleSize);
+
     /// <summary>Downloads a sample of the workflow files and searches them for the signals.</summary>
     private async Task<GitHubWorkflowFileSignals> ReadWorkflowFiles(GitHubRepositoryContext repository,
         string[] rootFiles)
     {
         try
         {
-            using JsonDocument? workflowsDoc = await apiClient.GetJsonAsync(
-                $"{repository.ApiRoot}/contents/.github/workflows?ref={repository.EscapedDefaultBranch}",
-                fields: GitHubResponseFields.Of("path"));
-
-            if (workflowsDoc is null)
+            string[]? paths = await FindWorkflowPathsAsync(repository);
+            if (paths is null)
             {
                 return DetectSignals(string.Empty, string.Empty, rootFiles);
             }
-
-            if (workflowsDoc.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                GitHubRequestFailureScope.ReportFailure();
-                return DetectSignals(string.Empty, string.Empty, rootFiles);
-            }
-
-            string[] paths = workflowsDoc.RootElement.EnumerateArray()
-                .Select(item => TryReadString(item, "path"))
-                .Where(path => !string.IsNullOrWhiteSpace(path))
-                .Select(path => path!)
-                .Where(path => path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) ||
-                               path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
-                .ToArray();
 
             if (paths.Length > WorkflowFileSampleSize)
             {
@@ -83,7 +72,7 @@ internal sealed class GitHubWorkflowFileCollector
 
             var visited = new HashSet<string>(StringComparer.Ordinal);
             var contents = new List<string>();
-            foreach (string path in paths.Take(WorkflowFileSampleSize))
+            foreach (string path in SelectWorkflowSample(paths))
             {
                 await ReadWorkflow(repository, path, visited, contents);
             }
@@ -99,6 +88,38 @@ internal sealed class GitHubWorkflowFileCollector
             return new GitHubWorkflowFileSignals();
         }
     }
+
+    /// <summary>
+    /// Returns the paths of the YAML files in <c>.github/workflows</c>, taken from the repository snapshot when there
+    /// is one, or <see langword="null"/> when the directory does not exist or its listing could not be read.
+    /// </summary>
+    private async Task<string[]?> FindWorkflowPathsAsync(GitHubRepositoryContext repository)
+    {
+        if (repository.Snapshot is not null)
+        {
+            return repository.Snapshot.WorkflowFilePaths?.Where(IsYamlFile).ToArray();
+        }
+
+        using JsonDocument? workflowsDoc = await apiClient.GetJsonAsync(
+            $"{repository.ApiRoot}/contents/.github/workflows?ref={repository.EscapedDefaultBranch}",
+            fields: GitHubResponseFields.Of("path"));
+
+        if (workflowsDoc is not null && workflowsDoc.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            GitHubRequestFailureScope.ReportFailure();
+            return null;
+        }
+
+        return workflowsDoc?.RootElement.EnumerateArray()
+            .Select(item => TryReadString(item, "path"))
+            .OfType<string>()
+            .Where(IsYamlFile)
+            .ToArray();
+    }
+
+    private static bool IsYamlFile(string path) =>
+        path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase);
 
     private async Task ReadWorkflow(GitHubRepositoryContext repository, string path,
         HashSet<string> visited, List<string> contents)
