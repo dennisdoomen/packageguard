@@ -33,6 +33,7 @@ internal sealed class GitHubRepositoryRiskEnricher : IEnrichPackageRisk
     private readonly GitHubChangelogCollector changelog;
     private readonly GitHubSecurityPolicyCollector securityPolicy;
     private readonly GitHubWorkflowFileCollector workflowFiles;
+    private readonly GitHubSnapshotCollector snapshots;
 
     /// <summary>Creates an enricher that talks to GitHub through the client shared by the whole run.</summary>
     /// <param name="logger">The logger to report fetch problems to.</param>
@@ -64,6 +65,7 @@ internal sealed class GitHubRepositoryRiskEnricher : IEnrichPackageRisk
         changelog = new GitHubChangelogCollector(apiClient);
         securityPolicy = new GitHubSecurityPolicyCollector(apiClient);
         workflowFiles = new GitHubWorkflowFileCollector(apiClient);
+        snapshots = new GitHubSnapshotCollector(apiClient);
     }
 
     /// <summary>Discards the in-flight repository loads. Only used by the tests.</summary>
@@ -293,8 +295,22 @@ internal sealed class GitHubRepositoryRiskEnricher : IEnrichPackageRisk
             return null;
         }
 
-        JsonElement repo = repoDocument.RootElement;
+        GitHubRepositoryContext repository = ReadRepositoryContext(repositoryApiRoot, repoDocument.RootElement);
+        GitHubRepositorySnapshot? snapshot = await snapshots.FindAsync(repository.OwnerLogin, repository.RepositoryName);
 
+        return repository with
+        {
+            Snapshot = snapshot,
+            OwnerCreatedAt = snapshot?.OwnerCreatedAt ??
+                             await TryGetOwnerCreatedAtAsync(repository.OwnerLogin, repository.OwnerIsOrganization)
+        };
+    }
+
+    /// <summary>
+    /// Reads the default branch, the owner and the canonical URL from the repository response.
+    /// </summary>
+    private static GitHubRepositoryContext ReadRepositoryContext(string repositoryApiRoot, JsonElement repo)
+    {
         string defaultBranch = repo.TryGetProperty("default_branch", out JsonElement defaultBranchElement)
             ? defaultBranchElement.GetString() ?? "main"
             : "main";
@@ -308,10 +324,8 @@ internal sealed class GitHubRepositoryRiskEnricher : IEnrichPackageRisk
             ? htmlUrlElement.GetString() ?? string.Empty
             : string.Empty;
 
-        DateTimeOffset? ownerCreatedAt = await TryGetOwnerCreatedAtAsync(ownerLogin, ownerIsOrganization);
-
         return new GitHubRepositoryContext(repositoryApiRoot, defaultBranch, ownerLogin, repositoryName,
-            ownerIsOrganization, canonicalUrl, ownerCreatedAt);
+            ownerIsOrganization, canonicalUrl, OwnerCreatedAt: null);
     }
 
     /// <summary>Reads when the user or organization that owns the repository created its account.</summary>

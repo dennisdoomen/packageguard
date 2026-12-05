@@ -22,7 +22,15 @@ internal sealed class GitHubCommitHealthCollector
     /// The commits are filtered by date here instead of through the <c>since</c> parameter. A <c>since</c> value that
     /// moves with the clock gives the URL a new cache key on every run, so it could never be revalidated.
     /// </remarks>
-    public async Task<GitHubCommitHealthData> CollectAsync(GitHubRepositoryContext repository)
+    public Task<GitHubCommitHealthData> CollectAsync(GitHubRepositoryContext repository)
+    {
+        return repository.Snapshot is not null
+            ? Task.FromResult(Analyze(repository.Snapshot.Commits))
+            : FetchAsync(repository);
+    }
+
+    /// <summary>Fetches the commits through REST and computes the metrics.</summary>
+    private async Task<GitHubCommitHealthData> FetchAsync(GitHubRepositoryContext repository)
     {
         try
         {
@@ -36,7 +44,7 @@ internal sealed class GitHubCommitHealthCollector
                 return new GitHubCommitHealthData();
             }
 
-            return Analyze(commitsDoc.RootElement);
+            return Analyze(commitsDoc.RootElement.EnumerateArray().Select(ReadCommit).ToArray());
         }
         catch
         {
@@ -44,27 +52,35 @@ internal sealed class GitHubCommitHealthCollector
         }
     }
 
+    /// <summary>Reads a commit from the REST API.</summary>
+    private static GitHubCommitSample ReadCommit(JsonElement commit)
+    {
+        DateTimeOffset? authoredAt = commit.TryGetProperty("commit", out JsonElement commitData) &&
+                                     commitData.TryGetProperty("author", out JsonElement commitAuthor)
+            ? TryReadDate(commitAuthor, "date")
+            : null;
+
+        return new GitHubCommitSample(TryReadIdentity(commit), authoredAt, TryReadCommitVerification(commit));
+    }
+
     /// <summary>Computes the maintainer activity and verification metrics from a listing of commits.</summary>
-    private static GitHubCommitHealthData Analyze(JsonElement commits)
+    private static GitHubCommitHealthData Analyze(IEnumerable<GitHubCommitSample> commits)
     {
         Dictionary<string, DateTimeOffset> lastActivityByMaintainer = [];
         int verifiedCommitCount = 0;
         int signedCommitSampleCount = 0;
         DateTimeOffset oneYearAgo = DateTimeOffset.UtcNow.AddMonths(-12);
 
-        foreach (JsonElement commit in commits.EnumerateArray())
+        foreach (GitHubCommitSample commit in commits)
         {
-            DateTimeOffset? committedAt = commit.TryGetProperty("commit", out JsonElement commitData) &&
-                                          commitData.TryGetProperty("author", out JsonElement commitAuthor)
-                ? TryReadDate(commitAuthor, "date")
-                : null;
+            DateTimeOffset? committedAt = commit.AuthoredAt;
 
             if (committedAt < oneYearAgo)
             {
                 continue;
             }
 
-            string? identity = TryReadIdentity(commit);
+            string? identity = commit.AuthorIdentity;
             if (string.IsNullOrWhiteSpace(identity) || GitHubIdentity.IsBot(identity))
             {
                 continue;
@@ -79,7 +95,7 @@ internal sealed class GitHubCommitHealthCollector
                 }
             }
 
-            bool? verified = TryReadCommitVerification(commit);
+            bool? verified = commit.IsVerified;
             if (verified != null)
             {
                 signedCommitSampleCount++;

@@ -17,7 +17,7 @@ internal sealed class GitHubChangelogCollector
     /// <summary>Reads CHANGELOG file and checks if it looks like a boilerplate.</summary>
     public async Task<GitHubChangelogData> CollectAsync(GitHubRepositoryContext repository, string[] rootFiles)
     {
-        string? changelogFile = rootFiles.FirstOrDefault(IsChangelogFile);
+        string? changelogFile = FindChangelogFileName(rootFiles);
 
         if (string.IsNullOrWhiteSpace(changelogFile))
         {
@@ -38,10 +38,17 @@ internal sealed class GitHubChangelogCollector
     /// </summary>
     public Task<DateTimeOffset?> GetUpdatedAtAsync(GitHubRepositoryContext repository, string[] rootFiles)
     {
-        return rootFiles.Any(IsChangelogFile)
-            ? files.TryGetLatestCommitDateAsync(repository, rootFiles.First(IsChangelogFile))
+        return FindChangelogFileName(rootFiles) is { } changelogFile
+            ? files.TryGetLatestCommitDateAsync(repository, changelogFile)
             : Task.FromResult<DateTimeOffset?>(null);
     }
+
+    /// <summary>
+    /// Returns the name of the changelog in the repository root, or <see langword="null"/> when the root listing
+    /// shows none.
+    /// </summary>
+    public static string? FindChangelogFileName(IEnumerable<string> rootFiles) =>
+        rootFiles.FirstOrDefault(IsChangelogFile);
 
     /// <summary>Returns true if the filename is a known changelog filename.</summary>
     private static bool IsChangelogFile(string file) =>

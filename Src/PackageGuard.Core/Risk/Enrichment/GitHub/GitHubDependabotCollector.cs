@@ -5,6 +5,11 @@ namespace PackageGuard.Core.Risk.Enrichment.GitHub;
 /// <summary>Collects the Dependabot configuration of a repository.</summary>
 internal sealed class GitHubDependabotCollector
 {
+    /// <summary>
+    /// The path of the Dependabot configuration file.
+    /// </summary>
+    public const string ConfigurationPath = ".github/dependabot.yml";
+
     private readonly GitHubRepositoryFiles files;
 
     /// <summary>Creates a collector that sends its requests through the given client.</summary>
@@ -25,6 +30,6 @@ internal sealed class GitHubDependabotCollector
 
         return alreadyKnown
             ? Task.FromResult(string.Empty)
-            : files.TryGetContentAsync(repository, ".github/dependabot.yml");
+            : files.TryGetContentAsync(repository, ConfigurationPath);
     }
 }

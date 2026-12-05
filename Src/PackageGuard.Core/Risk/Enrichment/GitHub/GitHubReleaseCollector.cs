@@ -8,6 +8,11 @@ namespace PackageGuard.Core.Risk.Enrichment.GitHub;
 /// <summary>Collects the release cadence, versioning and signing metrics of a repository's GitHub releases.</summary>
 internal sealed class GitHubReleaseCollector
 {
+    /// <summary>
+    /// The number of most recent releases the metrics are computed from.
+    /// </summary>
+    public const int ReleaseSampleSize = 10;
+
     private readonly GitHubApiClient apiClient;
 
     /// <summary>Creates a collector that sends its requests through the given client.</summary>
@@ -17,12 +22,24 @@ internal sealed class GitHubReleaseCollector
         this.apiClient = apiClient;
     }
 
-    /// <summary>Fetches releases and computes semver/interval/correction metrics.</summary>
-    public async Task<GitHubReleaseData> CollectAsync(GitHubRepositoryContext repository)
+    /// <summary>
+    /// Reads the releases, from the repository snapshot when there is one, and computes semver/interval/correction
+    /// metrics.
+    /// </summary>
+    public Task<GitHubReleaseData> CollectAsync(GitHubRepositoryContext repository)
+    {
+        return repository.Snapshot is not null
+            ? Task.FromResult(Analyze(repository.Snapshot.Releases))
+            : FetchAsync(repository);
+    }
+
+    /// <summary>Fetches the releases through REST and computes the metrics.</summary>
+    private async Task<GitHubReleaseData> FetchAsync(GitHubRepositoryContext repository)
     {
         try
         {
-            using JsonDocument? releaseDoc = await apiClient.GetJsonAsync($"{repository.ApiRoot}/releases?per_page=10",
+            using JsonDocument? releaseDoc = await apiClient.GetJsonAsync(
+                $"{repository.ApiRoot}/releases?per_page={ReleaseSampleSize}",
                 fields: GitHubResponseFields.Of("tag_name", "body", "published_at", "created_at", "prerelease",
                     "target_commitish", "immutable"));
             if (releaseDoc?.RootElement.ValueKind != JsonValueKind.Array)
@@ -30,12 +47,36 @@ internal sealed class GitHubReleaseCollector
                 return new GitHubReleaseData();
             }
 
-            return Analyze(releaseDoc.RootElement.EnumerateArray().ToArray());
+            return Analyze(releaseDoc.RootElement.EnumerateArray().Select(ReadRelease).ToArray());
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException)
         {
             return new GitHubReleaseData();
         }
+    }
+
+    /// <summary>Reads a release from the REST API, using its creation date when it was never published.</summary>
+    private static GitHubReleaseSample ReadRelease(JsonElement release) => new(
+        TryReadString(release, "tag_name"),
+        TryReadString(release, "body"),
+        TryReadDate(release, "published_at") ?? TryReadDate(release, "created_at"),
+        release.TryGetProperty("prerelease", out JsonElement prerelease) && prerelease.ValueKind == JsonValueKind.True,
+        TryReadImmutable(release));
+
+    /// <summary>
+    /// Reads whether a release is immutable, which is unknown when the response lacks the release's target.
+    /// </summary>
+    private static bool? TryReadImmutable(JsonElement release)
+    {
+        if (!release.TryGetProperty("target_commitish", out _))
+        {
+            return null;
+        }
+
+        return release.TryGetProperty("immutable", out JsonElement immutableElement) &&
+               immutableElement.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? immutableElement.GetBoolean()
+            : null;
     }
 
     /// <summary>Computes the fraction of consecutive release transitions that were major-version bumps.</summary>
@@ -66,26 +107,21 @@ internal sealed class GitHubReleaseCollector
     }
 
     /// <summary>Computes the release metrics from the listed releases.</summary>
-    private static GitHubReleaseData Analyze(JsonElement[] releases)
+    private static GitHubReleaseData Analyze(IReadOnlyList<GitHubReleaseSample> releases)
     {
-        bool hasReleaseNotes = releases.Any(release =>
-            release.TryGetProperty("body", out JsonElement bodyElement) &&
-            !string.IsNullOrWhiteSpace(bodyElement.GetString()) &&
-            bodyElement.GetString()!.Length >= 80);
+        bool hasReleaseNotes = releases.Any(release => release.Notes is { Length: >= 80 } notes &&
+                                                       !string.IsNullOrWhiteSpace(notes));
 
         DateTimeOffset? lastReleaseAt = releases
-            .Select(ReadPublishedAt)
+            .Select(release => release.PublishedAt)
             .Where(date => date.HasValue)
             .OrderByDescending(date => date)
             .FirstOrDefault();
 
-        int prereleaseCount = releases.Count(release =>
-            release.TryGetProperty("prerelease", out JsonElement prereleaseElement) &&
-            prereleaseElement.ValueKind is JsonValueKind.True or JsonValueKind.False &&
-            prereleaseElement.GetBoolean());
+        int prereleaseCount = releases.Count(release => release.IsPrerelease);
 
         List<DateTimeOffset> publishedDates = releases
-            .Select(ReadPublishedAt)
+            .Select(release => release.PublishedAt)
             .Where(date => date.HasValue)
             .Select(date => date!.Value)
             .OrderBy(date => date)
@@ -98,44 +134,35 @@ internal sealed class GitHubReleaseCollector
         {
             LastReleaseAt = lastReleaseAt,
             HasReleaseNotes = hasReleaseNotes,
-            HasSemVerReleaseTags = releases.Length > 0 ? semVerReleaseCount == releases.Length : null,
+            HasSemVerReleaseTags = releases.Count > 0 ? semVerReleaseCount == releases.Count : null,
             MeanReleaseIntervalDays = ComputeAverageIntervalDays(publishedDates),
             MajorReleaseRatio = ComputeMajorReleaseRatio(parsedReleaseVersions),
-            PrereleaseRatio = releases.Length > 0 ? prereleaseCount / (double)releases.Length : null,
+            PrereleaseRatio = releases.Count > 0 ? prereleaseCount / (double)releases.Count : null,
             RapidReleaseCorrectionCount = CountRapidCorrections(publishedDates),
-            HasVerifiedReleaseSignature = releases.Select(TryReadVerifiedReleaseSignature).FirstOrDefault()
+            HasVerifiedReleaseSignature = releases.Select(release => release.IsImmutable).FirstOrDefault()
         };
     }
-
-    /// <summary>Reads when a release was published, falling back to when it was created.</summary>
-    private static DateTimeOffset? ReadPublishedAt(JsonElement release) =>
-        TryReadDate(release, "published_at") ?? TryReadDate(release, "created_at");
 
     /// <summary>
     /// Counts the releases whose tag is a SemVer version, and returns the parsed versions of those that have a date.
     /// </summary>
     private static (int SemVerReleaseCount, List<(DateTimeOffset PublishedAt, NuGetVersion Version)> Versions)
-        ParseReleaseVersions(JsonElement[] releases)
+        ParseReleaseVersions(IReadOnlyList<GitHubReleaseSample> releases)
     {
         int semVerReleaseCount = 0;
         List<(DateTimeOffset PublishedAt, NuGetVersion Version)> parsedReleaseVersions = [];
 
-        foreach (JsonElement release in releases)
+        foreach (GitHubReleaseSample release in releases)
         {
-            string? tagName = release.TryGetProperty("tag_name", out JsonElement tagNameElement)
-                ? tagNameElement.GetString()
-                : null;
-
-            if (!TryParseReleaseVersion(tagName, out NuGetVersion? parsedVersion) || parsedVersion is null)
+            if (!TryParseReleaseVersion(release.TagName, out NuGetVersion? parsedVersion) || parsedVersion is null)
             {
                 continue;
             }
 
             semVerReleaseCount++;
-            DateTimeOffset? publishedAt = ReadPublishedAt(release);
-            if (publishedAt != null)
+            if (release.PublishedAt is { } publishedAt)
             {
-                parsedReleaseVersions.Add((publishedAt.Value, parsedVersion));
+                parsedReleaseVersions.Add((publishedAt, parsedVersion));
             }
         }
 
@@ -155,23 +182,6 @@ internal sealed class GitHubReleaseCollector
         }
 
         return rapidCorrections;
-    }
-
-    /// <summary>Tries to read whether a GitHub release has a verified signature.</summary>
-    private static bool? TryReadVerifiedReleaseSignature(JsonElement release)
-    {
-        if (!release.TryGetProperty("target_commitish", out _))
-        {
-            return null;
-        }
-
-        if (release.TryGetProperty("immutable", out JsonElement immutableElement) &&
-            immutableElement.ValueKind is JsonValueKind.True or JsonValueKind.False)
-        {
-            return immutableElement.GetBoolean();
-        }
-
-        return null;
     }
 
     /// <summary>Strips v/release prefixes and tries to parse the tag as a NuGetVersion.</summary>

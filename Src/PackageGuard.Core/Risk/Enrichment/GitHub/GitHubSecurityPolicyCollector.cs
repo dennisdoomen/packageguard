@@ -52,7 +52,7 @@ internal sealed class GitHubSecurityPolicyCollector
     /// there is none. GitHub also honours the policy under <c>.github</c>, but only probe for it when that directory
     /// exists: a request for a file that is not there costs the same against the rate limit as one that is.
     /// </summary>
-    private static string? FindSecurityPolicyPath(string[] rootFiles)
+    public static string? FindSecurityPolicyPath(string[] rootFiles)
     {
         string? rootPolicy = rootFiles.FirstOrDefault(file =>
             file.Equals("SECURITY.md", StringComparison.OrdinalIgnoreCase) ||
