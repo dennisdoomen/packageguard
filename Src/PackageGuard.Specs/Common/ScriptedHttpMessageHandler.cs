@@ -17,6 +17,7 @@ internal sealed class ScriptedHttpMessageHandler : HttpMessageHandler
 {
     private readonly Func<HttpRequestMessage, int, HttpResponseMessage> respond;
     private readonly ConcurrentQueue<HttpRequestMessage> requests = new();
+    private readonly ConcurrentQueue<string> requestBodies = new();
     private int requestCount;
     private int concurrentRequestCount;
     private int peakConcurrentRequestCount;
@@ -52,6 +53,12 @@ internal sealed class ScriptedHttpMessageHandler : HttpMessageHandler
     public int PeakConcurrentRequestCount => Volatile.Read(ref peakConcurrentRequestCount);
 
     /// <summary>
+    /// The bodies of the requests received so far, in the order they arrived, with an empty string for a request
+    /// without one. They are read on arrival, because the client disposes a request once it is answered.
+    /// </summary>
+    public IReadOnlyList<string> RequestBodies => requestBodies.ToArray();
+
+    /// <summary>
     /// The URLs of the requests received so far.
     /// </summary>
     public IReadOnlyList<string> RequestedUrls => requests.Select(request => request.RequestUri!.ToString()).ToArray();
@@ -61,6 +68,10 @@ internal sealed class ScriptedHttpMessageHandler : HttpMessageHandler
         CancellationToken cancellationToken)
     {
         requests.Enqueue(request);
+        requestBodies.Enqueue(request.Content is null
+            ? string.Empty
+            : await request.Content.ReadAsStringAsync(cancellationToken));
+
         int index = Interlocked.Increment(ref requestCount);
         TrackPeakConcurrency(Interlocked.Increment(ref concurrentRequestCount));
 

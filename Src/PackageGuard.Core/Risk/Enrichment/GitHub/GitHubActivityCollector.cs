@@ -58,8 +58,7 @@ internal sealed class GitHubActivityCollector
             ["owner"] = repository.OwnerLogin,
             ["name"] = repository.RepositoryName,
             ["issueSampleSize"] = GitHubIssueCollector.IssueResponseSampleSize,
-            ["closedIssueSampleSize"] = GitHubIssueCollector.ClosedIssueSampleSize,
-            ["pullRequestSampleSize"] = GitHubPullRequestCollector.PullRequestQualitySampleSize
+            ["closedIssueSampleSize"] = GitHubIssueCollector.ClosedIssueSampleSize
         };
 
         using JsonDocument? data = await apiClient.PostGraphQlAsync(GitHubGraphQlQuery.RepositoryActivity, variables);

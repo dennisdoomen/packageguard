@@ -21,8 +21,7 @@ internal static class GitHubGraphQlQuery
             $owner: String!,
             $name: String!,
             $issueSampleSize: Int!,
-            $closedIssueSampleSize: Int!,
-            $pullRequestSampleSize: Int!) {
+            $closedIssueSampleSize: Int!) {
           repository(owner: $owner, name: $name) {
             openBugIssues: issues(
                 states: OPEN,
