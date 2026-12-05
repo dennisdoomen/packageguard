@@ -13,13 +13,21 @@ namespace PackageGuard.Core.Risk.Enrichment.GitHub;
 internal sealed class GitHubWorkflowFileCollector
 {
     /// <summary>
-    /// The number of workflow files that are downloaded. The signals read from them are keyword matches that
-    /// saturate after a handful of files.
+    /// The number of workflow files that are downloaded through REST, where every file costs a request. The signals
+    /// read from them are keyword matches that saturate after a handful of files.
     /// </summary>
     private const int WorkflowFileSampleSize = 5;
 
     /// <summary>
-    /// Limits total root and reusable workflows read per repository, including workflows reached through nested calls.
+    /// The number of workflow files read from the repository snapshot, which fetches them all in the same GraphQL
+    /// query. Reading every workflow lets the signals of a repository with many workflows be complete, so its profile
+    /// can be cached instead of fetched again on every run.
+    /// </summary>
+    public const int SnapshotWorkflowFileSampleSize = 50;
+
+    /// <summary>
+    /// Limits the reusable workflows read per repository on top of its own workflows, including workflows reached
+    /// through nested calls.
     /// </summary>
     private const int ReusableWorkflowLimit = 20;
 
@@ -50,8 +58,10 @@ internal sealed class GitHubWorkflowFileCollector
     /// <summary>
     /// Selects the workflow files that are read out of the given paths in <c>.github/workflows</c>.
     /// </summary>
-    public static IEnumerable<string> SelectWorkflowSample(IEnumerable<string> workflowPaths) =>
-        workflowPaths.Where(IsYamlFile).Take(WorkflowFileSampleSize);
+    /// <param name="workflowPaths">The paths of the files in <c>.github/workflows</c>.</param>
+    /// <param name="sampleSize">The most workflow files to read.</param>
+    public static IEnumerable<string> SelectWorkflowSample(IEnumerable<string> workflowPaths, int sampleSize) =>
+        workflowPaths.Where(IsYamlFile).Take(sampleSize);
 
     /// <summary>Downloads a sample of the workflow files and searches them for the signals.</summary>
     private async Task<GitHubWorkflowFileSignals> ReadWorkflowFiles(GitHubRepositoryContext repository,
@@ -65,19 +75,20 @@ internal sealed class GitHubWorkflowFileCollector
                 return DetectSignals(string.Empty, string.Empty, rootFiles);
             }
 
-            if (paths.Length > WorkflowFileSampleSize)
+            int sampleSize = repository.Snapshot is null ? WorkflowFileSampleSize : SnapshotWorkflowFileSampleSize;
+            if (paths.Length > sampleSize)
             {
                 GitHubRequestFailureScope.ReportFailure();
             }
 
-            var visited = new HashSet<string>(StringComparer.Ordinal);
-            var contents = new List<string>();
-            foreach (string path in SelectWorkflowSample(paths))
+            string[] sample = SelectWorkflowSample(paths, sampleSize).ToArray();
+            var reading = new WorkflowReading(sample.Length + ReusableWorkflowLimit);
+            foreach (string path in sample)
             {
-                await ReadWorkflow(repository, path, visited, contents);
+                await ReadWorkflow(repository, path, reading);
             }
 
-            string combined = string.Join("\n", contents).ToLowerInvariant();
+            string combined = string.Join("\n", reading.Contents).ToLowerInvariant();
             string dependabotConfig = await dependabot.GetConfigAsync(repository, combined);
 
             return DetectSignals(combined, dependabotConfig, rootFiles);
@@ -121,16 +132,15 @@ internal sealed class GitHubWorkflowFileCollector
         path.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase);
 
-    private async Task ReadWorkflow(GitHubRepositoryContext repository, string path,
-        HashSet<string> visited, List<string> contents)
+    private async Task ReadWorkflow(GitHubRepositoryContext repository, string path, WorkflowReading reading)
     {
         string key = $"{repository.ApiRoot}/{path}@{repository.DefaultBranch}";
-        if (!visited.Add(key))
+        if (!reading.Visited.Add(key))
         {
             return;
         }
 
-        if (visited.Count > ReusableWorkflowLimit)
+        if (reading.Visited.Count > reading.Limit)
         {
             GitHubRequestFailureScope.ReportFailure();
             return;
@@ -143,7 +153,7 @@ internal sealed class GitHubWorkflowFileCollector
             return;
         }
 
-        contents.Add(content);
+        reading.Contents.Add(content);
         foreach (string reference in ReadReusableWorkflowReferences(content))
         {
             (GitHubRepositoryContext? target, string? targetPath) = ResolveReference(repository, reference);
@@ -153,7 +163,7 @@ internal sealed class GitHubWorkflowFileCollector
             }
             else
             {
-                await ReadWorkflow(target, targetPath, visited, contents);
+                await ReadWorkflow(target, targetPath, reading);
             }
         }
     }
@@ -252,4 +262,22 @@ internal sealed class GitHubWorkflowFileCollector
     /// <summary>Returns true if the repository root contains any of the given files or directories, ignoring case.</summary>
     private static bool HasAnyRootFile(string[] rootFiles, params string[] names) =>
         names.Any(name => rootFiles.Contains(name, StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Tracks the workflows read for one repository, so that a workflow reached twice is read once and nested calls
+    /// stop at <paramref name="Limit"/> workflows.
+    /// </summary>
+    /// <param name="Limit">The most workflows to read, the repository's own and the reusable ones together.</param>
+    private sealed record WorkflowReading(int Limit)
+    {
+        /// <summary>
+        /// The keys of the workflows read so far.
+        /// </summary>
+        public HashSet<string> Visited { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The text of the workflows read so far.
+        /// </summary>
+        public List<string> Contents { get; } = [];
+    }
 }
