@@ -46,6 +46,11 @@ internal sealed class GitHubApiClient : IDisposable
     private const int MaxAttempts = 3;
 
     /// <summary>
+    /// The number of redirects a single request follows before the redirect itself is treated as the answer.
+    /// </summary>
+    private const int MaxRedirects = 3;
+
+    /// <summary>
     /// The longest a single request waits for a rate limit to clear. A wait beyond this points at the hourly primary
     /// limit rather than a short burst limit, and the run degrades instead of stalling.
     /// </summary>
@@ -70,7 +75,9 @@ internal sealed class GitHubApiClient : IDisposable
         this.apiKey = apiKey;
         this.responseCache = responseCache ?? new GitHubResponseCache(logger);
 
-        httpClient = PackageGuardHttpClient.Create(TimeSpan.FromSeconds(30), handler);
+        // Redirects are followed by this client, because HttpClient drops the token when it follows one itself.
+        httpClient = PackageGuardHttpClient.Create(TimeSpan.FromSeconds(30),
+            handler ?? new SocketsHttpHandler { AllowAutoRedirect = false });
     }
 
     /// <summary>
@@ -353,8 +360,8 @@ internal sealed class GitHubApiClient : IDisposable
         GitHubResponseCacheEntry? cached = responseCache.FindResponse(url, fields);
 
         logger.LogDebug("GET {Url}", url);
-        using HttpRequestMessage request = CreateRequest(url, cached?.ETag);
-        using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
+        using HttpResponseMessage response = await SendFollowingRedirectsAsync(new Uri(url), cached?.ETag,
+            cancellationToken);
         rateLimit.Update(response.Headers);
 
         if (response.StatusCode == HttpStatusCode.NotModified && cached is not null)
@@ -366,6 +373,55 @@ internal sealed class GitHubApiClient : IDisposable
         return response.IsSuccessStatusCode
             ? GitHubAttemptResult.Final(await StoreSuccessAsync(url, response, fields, cancellationToken))
             : InterpretFailure(url, response);
+    }
+
+    /// <summary>
+    /// Sends a GET request for <paramref name="url"/>, following any redirects within GitHub's API with the token.
+    /// </summary>
+    /// <remarks>
+    /// GitHub redirects requests for a renamed or transferred repository. When HttpClient follows such a redirect it
+    /// drops the token, so the request counts against the anonymous budget of 60 requests per hour that every caller on
+    /// the same IP address shares. Once that is spent, GitHub's 403 would stop every further request of the run.
+    /// </remarks>
+    private async Task<HttpResponseMessage> SendFollowingRedirectsAsync(Uri url, string? eTag,
+        CancellationToken cancellationToken)
+    {
+        Uri target = url;
+        for (int redirect = 0;; redirect++)
+        {
+            using HttpRequestMessage request = CreateRequest(target, eTag);
+            HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
+            if (redirect == MaxRedirects || FindRedirectTarget(response, target) is not { } next)
+            {
+                return response;
+            }
+
+            logger.LogDebug("GitHub redirected {Url} to {Target}", target, next);
+            response.Dispose();
+            target = next;
+        }
+    }
+
+    /// <summary>
+    /// Returns where a redirect points to, or <see langword="null"/> when the response is not a redirect or it points
+    /// away from the host the token was meant for.
+    /// </summary>
+    private static Uri? FindRedirectTarget(HttpResponseMessage response, Uri requested)
+    {
+        if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found
+            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
+        {
+            return null;
+        }
+
+        Uri? location = response.Headers.Location;
+        if (location is null)
+        {
+            return null;
+        }
+
+        Uri target = location.IsAbsoluteUri ? location : new Uri(requested, location);
+        return target.Host == requested.Host && target.Scheme == Uri.UriSchemeHttps ? target : null;
     }
 
     /// <summary>
@@ -478,7 +534,7 @@ internal sealed class GitHubApiClient : IDisposable
     /// <summary>
     /// Builds a request carrying the GitHub media type, the token when configured, and the cached entity tag.
     /// </summary>
-    private HttpRequestMessage CreateRequest(string url, string? eTag)
+    private HttpRequestMessage CreateRequest(Uri url, string? eTag)
     {
         HttpRequestMessage request = new(HttpMethod.Get, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));

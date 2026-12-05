@@ -360,4 +360,41 @@ public class GitHubApiClientSpecs
         // Assert
         handler.Requests.Single().Headers.Authorization!.ToString().Should().Be("Bearer secret-token");
     }
+
+    [TestMethod]
+    public async Task Sends_the_token_along_when_github_redirects_a_moved_repository()
+    {
+        // Arrange
+        const string movedUrl = "https://api.github.com/repositories/42";
+        var handler = new ScriptedHttpMessageHandler((request, _) => request.RequestUri!.ToString() == Url
+            ? ScriptedResponse.MovedPermanently(movedUrl)
+            : ScriptedResponse.Json("""{"name":"widget"}"""));
+
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+
+        // Act
+        using JsonDocument document = await client.GetJsonAsync(Url);
+
+        // Assert
+        document!.RootElement.GetProperty("name").GetString().Should().Be("widget");
+        handler.Requests.Should().HaveCount(2).And.OnlyContain(request =>
+            request.Headers.Authorization != null && request.Headers.Authorization.Parameter == "secret-token");
+    }
+
+    [TestMethod]
+    public async Task Does_not_follow_a_redirect_to_another_host()
+    {
+        // Arrange
+        var handler = new ScriptedHttpMessageHandler((_, _) =>
+            ScriptedResponse.MovedPermanently("https://example.com/repos/acme/widget"));
+
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+
+        // Act
+        using JsonDocument document = await client.GetJsonAsync(Url);
+
+        // Assert
+        document.Should().BeNull();
+        handler.RequestedUrls.Should().Equal(Url);
+    }
 }
