@@ -131,13 +131,18 @@ public class GitHubRepositorySnapshotSpecs
     public async Task Reads_a_reusable_workflow_from_another_repository_through_rest()
     {
         // Arrange
-        var repository = new FakeGitHubRepository();
-        repository.Files[".github/workflows/ci.yml"] =
-            """
-            jobs:
-              build:
-                uses: acme/shared/.github/workflows/build.yml@main
-            """;
+        var repository = new FakeGitHubRepository
+        {
+            Files =
+            {
+                [".github/workflows/ci.yml"] =
+                    """
+                    jobs:
+                      build:
+                        uses: acme/shared/.github/workflows/build.yml@main
+                    """
+            }
+        };
 
         var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
         using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
@@ -170,7 +175,7 @@ public class GitHubRepositorySnapshotSpecs
         foreach (string body in graphQlBodies)
         {
             using JsonDocument request = JsonDocument.Parse(body);
-            string query = request.RootElement.GetProperty("query").GetString();
+            string query = request.RootElement.GetProperty("query").GetString() ?? string.Empty;
             int bodyStart = query.IndexOf('{');
 
             string[] declared = Regex.Matches(query[..bodyStart], @"\$(\w+):").Select(match => match.Groups[1].Value).ToArray();
@@ -263,7 +268,7 @@ internal sealed class FakeGitHubRepository
     private string RespondToGraphQl(string requestBody)
     {
         using JsonDocument request = JsonDocument.Parse(requestBody);
-        string query = request.RootElement.GetProperty("query").GetString();
+        string query = request.RootElement.GetProperty("query").GetString() ?? string.Empty;
         JsonElement variables = request.RootElement.GetProperty("variables");
 
         if (IsGraphQlFailing)
@@ -329,7 +334,7 @@ internal sealed class FakeGitHubRepository
 
         foreach (JsonProperty variable in variables.EnumerateObject())
         {
-            string value = variable.Value.GetString();
+            string value = variable.Value.GetString() ?? string.Empty;
             if (variable.Name.StartsWith('f'))
             {
                 repository[variable.Name] = Files.TryGetValue(value["HEAD:".Length..], out string text) ? new { text } : null;
