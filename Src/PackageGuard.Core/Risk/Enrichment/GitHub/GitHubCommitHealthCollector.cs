@@ -109,7 +109,9 @@ internal sealed class GitHubCommitHealthCollector
     /// <summary>Reads the GitHub login of the commit author, falling back to the email address in the commit.</summary>
     private static string? TryReadIdentity(JsonElement commit)
     {
+        // The author is null when the commit's email address is not linked to a GitHub account.
         if (commit.TryGetProperty("author", out JsonElement authorElement) &&
+            authorElement.ValueKind == JsonValueKind.Object &&
             authorElement.TryGetProperty("login", out JsonElement loginElement))
         {
             return loginElement.GetString();

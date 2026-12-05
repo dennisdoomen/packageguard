@@ -198,6 +198,7 @@ internal sealed class GitHubPullRequestCollector
 
             return reviewsDoc.RootElement.EnumerateArray()
                 .Where(review => review.TryGetProperty("user", out JsonElement userElement) &&
+                                 userElement.ValueKind == JsonValueKind.Object &&
                                  userElement.TryGetProperty("login", out JsonElement loginElement) &&
                                  !string.IsNullOrWhiteSpace(loginElement.GetString()))
                 .Select(review => review.GetProperty("user").GetProperty("login").GetString()!)
