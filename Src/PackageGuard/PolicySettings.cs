@@ -218,8 +218,14 @@ public class PolicySettings
         public string? Resolved { get; init; }
     }
 
-    public class WarnPolicyItem : PolicyItem
+    public class WarnPolicyItem
     {
+        [UsedImplicitly]
+        public string[] Packages { get; set; } = [];
+
+        [UsedImplicitly]
+        public string[] Licenses { get; set; } = [];
+
         [UsedImplicitly]
         public bool Prerelease { get; set; }
     }
