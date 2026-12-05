@@ -63,7 +63,7 @@ Some notes:
 
 Both license lookups and risk scoring call the GitHub API. Without a key, you hit GitHub's rate limit of 60 requests per hour very quickly. See [Caching and rate limits](./caching-and-rate-limits.md#github-rate-limits).
 
-- In GitHub Actions, the built-in `GITHUB_TOKEN` works, as in the example above.
+- In GitHub Actions, the built-in `GITHUB_TOKEN` works, as in the example above. It allows 1,000 requests per hour, shared by all jobs in the repository. If that is not enough, store a personal access token as a secret and use that. It allows 5,000 requests per hour.
 - In other CI systems, create a personal access token with the `public_repo` scope, store it as a secret, and expose it as the `GITHUB_API_KEY` environment variable.
 
 ## Caching in CI
@@ -74,6 +74,28 @@ A CI agent usually starts empty, so every run collects all package data again. T
 - use the cache feature of your CI system for the `.packageguard` folder, for example `actions/cache` in GitHub Actions.
 
 Always pass `--use-caching`, so that PackageGuard reads and updates those files.
+
+Committed cache files get old. Risk data older than 24 hours is collected again, so every run then repeats most of the GitHub requests. The CI cache keeps the files from the previous run instead. In GitHub Actions:
+
+```yaml
+- name: Restore PackageGuard cache
+  uses: actions/cache/restore@v6
+  with:
+    path: .packageguard/*.bin
+    key: packageguard-cache-${{ github.run_id }}-${{ github.run_attempt }}
+    restore-keys: packageguard-cache-
+
+# ... the step that runs PackageGuard with --use-caching ...
+
+- name: Save PackageGuard cache
+  if: always()
+  uses: actions/cache/save@v6
+  with:
+    path: .packageguard/*.bin
+    key: packageguard-cache-${{ github.run_id }}-${{ github.run_attempt }}
+```
+
+Every run saves a new copy, and `restore-keys` makes the next run start from the most recent one. `if: always()` also saves the cache when PackageGuard fails the build.
 
 ## Adopting a policy step by step
 
