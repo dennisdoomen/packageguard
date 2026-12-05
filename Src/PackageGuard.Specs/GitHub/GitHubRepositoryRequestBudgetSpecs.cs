@@ -123,7 +123,7 @@ public class GitHubRepositoryRequestBudgetSpecs
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Should().ContainSingle(url => url.EndsWith("/graphql", StringComparison.Ordinal));
+        handler.RequestBodies.Should().ContainSingle(body => body.Contains("query RepositoryActivity"));
         handler.RequestedUrls.Should().NotContain(url => url.Contains("/comments?", StringComparison.Ordinal));
         handler.RequestedUrls.Should().NotContain(url => url.Contains("/reviews?"));
         handler.RequestedUrls.Should().NotContain(url => url.Contains("/timeline?"));
