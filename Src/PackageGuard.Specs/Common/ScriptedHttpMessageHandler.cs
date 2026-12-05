@@ -120,6 +120,16 @@ internal static class ScriptedResponse
         WithRateLimit(new HttpResponseMessage(HttpStatusCode.NotModified), remaining: 4000);
 
     /// <summary>
+    /// Builds the <c>301 Moved Permanently</c> that GitHub sends for a renamed or transferred repository.
+    /// </summary>
+    public static HttpResponseMessage MovedPermanently(string location)
+    {
+        HttpResponseMessage response = new(HttpStatusCode.MovedPermanently);
+        response.Headers.Location = new Uri(location);
+        return WithRateLimit(response, remaining: 4000);
+    }
+
+    /// <summary>
     /// Builds a <c>404 Not Found</c> response.
     /// </summary>
     public static HttpResponseMessage NotFound() =>
