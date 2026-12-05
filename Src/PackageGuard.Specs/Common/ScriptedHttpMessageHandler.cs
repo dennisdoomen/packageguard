@@ -136,6 +136,14 @@ internal static class ScriptedResponse
     }
 
     /// <summary>
+    /// Builds the <c>403</c> that GitHub's secondary rate limit sends without a <c>retry-after</c> header, while
+    /// the primary budget still has plenty of requests left. This is the ambiguous shape of the secondary limit
+    /// that carries neither of the signals the primary limit always provides.
+    /// </summary>
+    public static HttpResponseMessage SecondaryRateLimitedWithoutHeaders() =>
+        WithRateLimit(new HttpResponseMessage(HttpStatusCode.Forbidden), remaining: 3000);
+
+    /// <summary>
     /// Builds the <c>403</c> that GitHub sends when the hourly budget is spent, resetting after the given delay.
     /// </summary>
     public static HttpResponseMessage PrimaryRateLimited(TimeSpan resetsIn)

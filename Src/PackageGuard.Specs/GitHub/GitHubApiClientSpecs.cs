@@ -49,6 +49,25 @@ public class GitHubApiClientSpecs
     }
 
     [TestMethod]
+    public async Task Retries_a_403_that_carries_neither_a_retry_after_nor_an_exhausted_budget_header()
+    {
+        // Arrange
+        var handler = new ScriptedHttpMessageHandler((_, attempt) => attempt == 1
+            ? ScriptedResponse.SecondaryRateLimitedWithoutHeaders()
+            : ScriptedResponse.Json("""{"name":"widget"}"""));
+
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+
+        // Act
+        using JsonDocument document = await client.GetJsonAsync(Url);
+
+        // Assert
+        document.Should().NotBeNull(
+            "a 403 without those headers is still GitHub's secondary rate limit, not a permission failure");
+        handler.RequestCount.Should().Be(2);
+    }
+
+    [TestMethod]
     public async Task Stops_requesting_once_the_budget_is_spent_and_the_reset_is_far_away()
     {
         // Arrange
@@ -285,6 +304,23 @@ public class GitHubApiClientSpecs
 
         // Assert
         handler.RequestCount.Should().Be(1, "a known-missing resource should not be probed again");
+    }
+
+    [TestMethod]
+    public async Task Does_not_report_a_missing_resource_as_a_failure()
+    {
+        // Arrange
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+
+        using GitHubRequestFailureScope failures = GitHubRequestFailureScope.Begin();
+
+        // Act
+        using JsonDocument document = await client.GetJsonAsync(Url);
+
+        // Assert
+        document.Should().BeNull();
+        failures.HasFailures.Should().BeFalse("a repository that does not exist or is not accessible is not an unanswered request");
     }
 
     [TestMethod]
