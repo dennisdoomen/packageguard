@@ -41,14 +41,40 @@ jobs:
       with:
         user: ${{ vars.NUGET_USER }}
 
+    # The self-scan updates these files with --use-caching, but the runner is thrown away after the job. Carrying them
+    # over to the next run means repository profiles younger than 24 hours are not collected again, and the rest is
+    # revalidated with recent ETags, which GitHub answers with a 304 that does not count against the rate limit.
+    # Without a saved copy, the build falls back to the files committed in .packageguard.
+    - name: Restore PackageGuard cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          .packageguard/cache.bin
+          .packageguard/github-responses.bin
+          .packageguard/github-repositories.bin
+        key: packageguard-cache-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: packageguard-cache-
+
     - name: Run Fallout
       run: ./build.ps1
       env:
         NuGetApiKey: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
         # Read both by the build, for the GitHubApiKey parameter, and by the integration tests, to authenticate
         # against api.github.com. Unauthenticated callers get 60 requests per hour, shared with every other job on
-        # the runner's IP.
+        # the runner's IP. GITHUB_TOKEN itself gets 1,000 requests per hour, shared with every job in this repository.
         GITHUB_API_KEY: ${{ secrets.GITHUB_TOKEN }}
+
+    # Saved even when the build fails, since a failing risk gate is exactly when the next run needs the collected data.
+    # PackageGuard writes its cache before it reports violations.
+    - name: Save PackageGuard cache
+      if: always()
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          .packageguard/cache.bin
+          .packageguard/github-responses.bin
+          .packageguard/github-repositories.bin
+        key: packageguard-cache-${{ github.run_id }}-${{ github.run_attempt }}
 
     - name: Check for 'lcov.info' existence
       id: check_files
