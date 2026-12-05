@@ -168,6 +168,14 @@ internal sealed class GitHubWorkflowFileCollector
         }
     }
 
+    /// <summary>
+    /// Returns the reusable workflows that the jobs of the given workflow call.
+    /// </summary>
+    /// <remarks>
+    /// A workflow that is not valid YAML, or whose jobs are not shaped the way GitHub expects, is rejected by GitHub
+    /// too, so it never runs and calls no reusable workflow. Its text still counts towards the keyword signals, so such
+    /// a file does not make the signals of the repository incomplete.
+    /// </remarks>
     private static IEnumerable<string> ReadReusableWorkflowReferences(string content)
     {
         var yaml = new YamlStream();
@@ -177,7 +185,6 @@ internal sealed class GitHubWorkflowFileCollector
         }
         catch (YamlException)
         {
-            GitHubRequestFailureScope.ReportFailure();
             return [];
         }
 
@@ -185,15 +192,7 @@ internal sealed class GitHubWorkflowFileCollector
             !root.Children.TryGetValue(new YamlScalarNode("jobs"), out YamlNode? jobsNode) ||
             jobsNode is not YamlMappingNode jobs)
         {
-            GitHubRequestFailureScope.ReportFailure();
             return [];
-        }
-
-        if (jobs.Children.Values.Any(job => job is not YamlMappingNode) ||
-            jobs.Children.Values.OfType<YamlMappingNode>().Any(job =>
-                job.Children.TryGetValue(new YamlScalarNode("uses"), out YamlNode? uses) && uses is not YamlScalarNode))
-        {
-            GitHubRequestFailureScope.ReportFailure();
         }
 
         return jobs.Children.Values.OfType<YamlMappingNode>()
