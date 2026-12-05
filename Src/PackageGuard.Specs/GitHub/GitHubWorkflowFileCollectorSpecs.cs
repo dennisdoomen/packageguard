@@ -90,7 +90,7 @@ public class GitHubWorkflowFileCollectorSpecs
             await new GitHubWorkflowFileCollector(client).CollectAsync(Repository, [".github"]);
 
         result.IsComplete.Should().BeFalse();
-        handler.RequestedUrls.Should().HaveCount(22);
+        handler.RequestedUrls.Should().HaveCount(23, "the listing, the workflow itself, 20 reusable workflows and the Dependabot configuration");
     }
 
     private static HttpResponseMessage Respond(HttpRequestMessage request)

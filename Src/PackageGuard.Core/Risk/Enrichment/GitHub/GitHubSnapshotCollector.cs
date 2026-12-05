@@ -97,7 +97,8 @@ internal sealed class GitHubSnapshotCollector
             GitHubChangelogCollector.FindChangelogFileName(rootFiles),
             GitHubSecurityPolicyCollector.FindSecurityPolicyPath(rootFiles),
             hasGitHubDirectory ? GitHubDependabotCollector.ConfigurationPath : null,
-            ..GitHubWorkflowFileCollector.SelectWorkflowSample(overview.WorkflowFilePaths ?? [])
+            ..GitHubWorkflowFileCollector.SelectWorkflowSample(overview.WorkflowFilePaths ?? [],
+                GitHubWorkflowFileCollector.SnapshotWorkflowFileSampleSize)
         ];
 
         return paths.OfType<string>().Distinct(StringComparer.Ordinal).ToArray();

@@ -128,6 +128,45 @@ public class GitHubRepositorySnapshotSpecs
     }
 
     [TestMethod]
+    public async Task Reads_every_workflow_of_a_repository_with_many_workflows_through_graphql()
+    {
+        // Arrange
+        var repository = new FakeGitHubRepository();
+        repository.Files.Remove(".github/workflows/ci.yml");
+        foreach (int index in Enumerable.Range(1, 6))
+        {
+            repository.Files[$".github/workflows/{index}.yml"] =
+                """
+                jobs:
+                  build:
+                    runs-on: ubuntu-latest
+                """;
+        }
+
+        repository.Files[".github/workflows/7.yml"] =
+            """
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                steps:
+                  - run: dotnet test --collect coverlet
+            """;
+
+        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
+        PackageInfo package = CreatePackage();
+
+        // Act
+        await enricher.EnrichAsync(package);
+
+        // Assert
+        package.HasCoverageWorkflowSignal.Should().BeTrue("the seventh workflow collects coverage");
+        package.HasIncompleteGitHubRiskData.Should().BeFalse("no workflow was left unread");
+        handler.RequestedUrls.Should().NotContain(url => url.Contains("/contents"));
+    }
+
+    [TestMethod]
     public async Task Reads_a_reusable_workflow_from_another_repository_through_rest()
     {
         // Arrange
