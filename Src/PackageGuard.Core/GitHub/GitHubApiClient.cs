@@ -57,6 +57,12 @@ internal sealed class GitHubApiClient : IDisposable
     private static readonly TimeSpan MaxThrottleWait = TimeSpan.FromSeconds(90);
 
     /// <summary>
+    /// The shortest wait for a rate limit that is reported without verbose logging, because it noticeably slows down
+    /// a run.
+    /// </summary>
+    private static readonly TimeSpan NoticeableThrottleWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>
     /// The endpoint of GitHub's GraphQL API.
     /// </summary>
     private const string GraphQlUrl = "https://api.github.com/graphql";
@@ -484,9 +490,19 @@ internal sealed class GitHubApiClient : IDisposable
             return false;
         }
 
-        logger.LogDebug("GitHub throttled {Url}; waiting {Delay} before retrying", url, delay);
+        LogThrottling(url, delay);
         await Task.Delay(delay, cancellationToken);
         return true;
+    }
+
+    /// <summary>
+    /// Reports a wait for GitHub's rate limit, visibly when it is long enough to noticeably slow down a run.
+    /// </summary>
+    private void LogThrottling(string url, TimeSpan delay)
+    {
+        LogLevel level = delay >= NoticeableThrottleWait ? LogLevel.Information : LogLevel.Debug;
+        logger.Log(level, "GitHub asked to slow down on {Url}; waiting {Seconds} seconds before retrying", url,
+            Math.Ceiling(delay.TotalSeconds));
     }
 
     /// <summary>
