@@ -79,7 +79,6 @@ public class CacheTimestampSerializationSpecs
     }
 }
 
-#pragma warning disable MEMPACK043
 [MemoryPackable]
 internal sealed partial class LegacyResponseCacheEntry
 {
@@ -90,4 +89,3 @@ internal sealed partial class LegacyResponseCacheEntry
     public DateTimeOffset StoredAt { get; set; }
     public string Fields { get; set; }
 }
-#pragma warning restore MEMPACK043
