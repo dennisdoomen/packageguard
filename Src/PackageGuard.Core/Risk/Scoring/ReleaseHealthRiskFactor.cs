@@ -18,11 +18,11 @@ internal sealed class ReleaseHealthRiskFactor : IEvaluateRiskFactor
             DateTimeOffset publishedAt = package.PublishedAt.Value;
             if (publishedAt < DateTimeOffset.UtcNow.AddMonths(-24))
             {
-                risk += RiskEvaluationHelpers.AddContribution(rationale, "Last release is older than 24 months", 2.0);
+                risk += RiskEvaluationHelpers.AddContribution(rationale, "This version was published more than 24 months ago", 2.0);
             }
             else if (publishedAt < DateTimeOffset.UtcNow.AddMonths(-12))
             {
-                risk += RiskEvaluationHelpers.AddContribution(rationale, "Last release is older than 12 months", 1.0);
+                risk += RiskEvaluationHelpers.AddContribution(rationale, "This version was published more than 12 months ago", 1.0);
             }
             else
             {

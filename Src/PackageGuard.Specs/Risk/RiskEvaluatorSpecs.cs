@@ -266,7 +266,7 @@ internal class RiskEvaluatorSpecs
 
         package.RiskDimensions.OperationalRisk.Should().Be(10.0);
         package.RiskDimensions.OperationalRiskRationale.Should()
-            .Contain(item => item.Contains("Last release is older than 24 months"));
+            .Contain(item => item.Contains("This version was published more than 24 months ago"));
 
         package.RiskDimensions.OperationalRiskRationale.Should()
             .Contain(item => item.Contains("README is missing or appears to be boilerplate"));
@@ -920,10 +920,10 @@ internal class RiskEvaluatorSpecs
         riskEvaluator.EvaluateRisk(package);
 
         package.RiskDimensions.OperationalRiskRationale.Should()
-            .Contain(item => item.Contains("Last release is older than 12 months"));
+            .Contain(item => item.Contains("This version was published more than 12 months ago"));
 
         package.RiskDimensions.OperationalRiskRationale.Should()
-            .NotContain(item => item.Contains("Last release is older than 24 months"));
+            .NotContain(item => item.Contains("This version was published more than 24 months ago"));
     }
 
     [TestMethod]
@@ -1126,10 +1126,10 @@ internal class RiskEvaluatorSpecs
         riskEvaluator.EvaluateRisk(package);
 
         package.RiskDimensions.OperationalRiskRationale.Should()
-            .Contain(item => item.Contains("Last release is older than 24 months"));
+            .Contain(item => item.Contains("This version was published more than 24 months ago"));
 
         package.RiskDimensions.SecurityRiskRationale.Should()
-            .NotContain(item => item.Contains("older than 24 months"));
+            .NotContain(item => item.Contains("more than 24 months ago"));
     }
 
     [TestMethod]
