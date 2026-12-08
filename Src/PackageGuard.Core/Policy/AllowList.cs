@@ -38,6 +38,17 @@ public class AllowList : PackagePolicy
     internal bool Allows(PackageInfo package) => EvaluateAllow(package).IsMatch;
 
     /// <summary>
+    /// Returns <see langword="true"/> if <paramref name="package"/> (and its version) matches a package-name
+    /// entry in <see cref="PackagePolicy.Packages"/>, the same override <see cref="EvaluateAllow"/> uses to let a
+    /// package through regardless of its license. Used to keep <see cref="PackageInfo.IsLicensePolicyCompatible"/>
+    /// consistent with that decision, so an allow-listed package isn't still penalized for its license by the risk
+    /// scoring.
+    /// </summary>
+    internal bool MatchesPackageEntry(PackageInfo package) =>
+        Packages.Any(selector => package.Name.MatchesWildcard(selector.Id) &&
+            (selector.VersionRange is null || package.SatisfiesRange(package.Name, selector.VersionRange)));
+
+    /// <summary>
     /// Evaluates the given package against this allow list and explains which rule, if any, decided the outcome.
     /// </summary>
     internal PolicyDecision EvaluateAllow(PackageInfo package)
