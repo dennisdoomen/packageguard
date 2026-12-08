@@ -117,7 +117,8 @@ public class ProjectPolicy
     internal void UpdateLicenseCompatibility(PackageInfo package)
     {
         bool allowlistCompatible = AllowList.Licenses.Count == 0 ||
-                                   LicenseExpression.FindAllowingEntries(package.License, AllowList.Licenses).Count > 0;
+                                   LicenseExpression.FindAllowingEntries(package.License, AllowList.Licenses).Count > 0 ||
+                                   AllowList.MatchesPackageEntry(package);
 
         bool denylistCompatible = LicenseExpression.FindRestrictingEntries(package.License, DenyList.Licenses).Count == 0;
 

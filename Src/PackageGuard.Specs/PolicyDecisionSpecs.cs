@@ -40,6 +40,54 @@ public class PolicyDecisionSpecs
     }
 
     [TestMethod]
+    public void A_package_name_allow_entry_also_keeps_the_legal_risk_gate_from_penalizing_its_license()
+    {
+        // Arrange: FluentAssertions 8+'s license isn't recognized, so without this fix the legal risk
+        // gate still denied it on "License is incompatible with configured policy" even though the
+        // package was explicitly allowed by name. A license policy is configured so the license check
+        // itself would fail "Unknown" without the package-name override.
+        var policy = new ProjectPolicy
+        {
+            AllowList = new AllowList
+            {
+                Licenses = { "MIT" },
+                Packages = { new PackageSelector("FluentAssertions") }
+            }
+        };
+
+        PackageInfo package = CreatePackage(name: "FluentAssertions", license: "Unknown");
+
+        // Act
+        policy.UpdateLicenseCompatibility(package);
+
+        // Assert
+        package.IsLicensePolicyCompatible.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void A_package_name_allow_entry_pinned_to_another_version_does_not_exempt_the_license_gate()
+    {
+        // Arrange: a license policy is configured (unlike the happy-path test above, where the absence of one
+        // already makes every license compatible), so only the package-name override could exempt this version.
+        var policy = new ProjectPolicy
+        {
+            AllowList = new AllowList
+            {
+                Licenses = { "MIT" },
+                Packages = { new PackageSelector("FluentAssertions", "[7.0.0, 8.0.0)") }
+            }
+        };
+
+        PackageInfo package = CreatePackage(name: "FluentAssertions", version: "8.11.0", license: "Unknown");
+
+        // Act
+        policy.UpdateLicenseCompatibility(package);
+
+        // Assert
+        package.IsLicensePolicyCompatible.Should().BeFalse();
+    }
+
+    [TestMethod]
     public void Explains_a_package_allowed_by_a_matching_license_rule()
     {
         // Arrange
