@@ -45,6 +45,42 @@
                 "expiresOn": "2026-10-17"
             },
             {
+                "package": "Microsoft.Extensions.*",
+                "versions": "[10.0.16]",
+                "reason": "Bumped to 10.0.16 because it fixes GHSA-jhxf-6qff-p2jg in System.Text.Json 10.0.15. The .NET 10.0.16 packages are younger than the 3-day minimum age; this exception covers only that gap.",
+                "expiresOn": "2026-12-12"
+            },
+            {
+                "package": "System.Text.Json",
+                "versions": "[10.0.16]",
+                "reason": "Bumped to 10.0.16 because it fixes GHSA-jhxf-6qff-p2jg in System.Text.Json 10.0.15. The .NET 10.0.16 packages are younger than the 3-day minimum age; this exception covers only that gap.",
+                "expiresOn": "2026-12-12"
+            },
+            {
+                "package": "System.Text.Encodings.Web",
+                "versions": "[10.0.16]",
+                "reason": "Bumped to 10.0.16 because it fixes GHSA-jhxf-6qff-p2jg in System.Text.Json 10.0.15. The .NET 10.0.16 packages are younger than the 3-day minimum age; this exception covers only that gap.",
+                "expiresOn": "2026-12-12"
+            },
+            {
+                "package": "System.IO.Pipelines",
+                "versions": "[10.0.16]",
+                "reason": "Bumped to 10.0.16 because it fixes GHSA-jhxf-6qff-p2jg in System.Text.Json 10.0.15. The .NET 10.0.16 packages are younger than the 3-day minimum age; this exception covers only that gap.",
+                "expiresOn": "2026-12-12"
+            },
+            {
+                "package": "System.Diagnostics.DiagnosticSource",
+                "versions": "[10.0.16]",
+                "reason": "Bumped to 10.0.16 because it fixes GHSA-jhxf-6qff-p2jg in System.Text.Json 10.0.15. The .NET 10.0.16 packages are younger than the 3-day minimum age; this exception covers only that gap.",
+                "expiresOn": "2026-12-12"
+            },
+            {
+                "package": "System.Security.Cryptography.Xml",
+                "versions": "[10.0.16]",
+                "reason": "Bumped to 10.0.16 because it fixes GHSA-jhxf-6qff-p2jg in System.Text.Json 10.0.15. The .NET 10.0.16 packages are younger than the 3-day minimum age; this exception covers only that gap.",
+                "expiresOn": "2026-12-12"
+            },
+            {
                 "package": "Newtonsoft.Json",
                 "reason": "Actively maintained, widely-used dependency; operational risk score reflects generic release-cadence heuristics rather than an actual concern. Accepted when MaxOperationalRisk gating was introduced."
             },
