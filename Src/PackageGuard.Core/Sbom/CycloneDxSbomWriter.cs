@@ -108,19 +108,29 @@ internal static class CycloneDxSbomWriter
             return null;
         }
 
+        string? expression = SpdxLicense.ToExpression(component.License);
+        string? acknowledgement = component.LicenseEvidence switch
+        {
+            LicenseEvidence.Concluded => "concluded",
+            LicenseEvidence.Declared => "declared",
+            _ => null
+        };
+
+        // An SPDX identifier never contains a space, so a listed license with one is a compound expression.
+        if (expression?.Contains(' ', StringComparison.Ordinal) == true)
+        {
+            return [new CycloneDxLicenseEntry { Expression = expression, Acknowledgement = acknowledgement }];
+        }
+
         return
         [
             new CycloneDxLicenseEntry
             {
                 License = new CycloneDxLicense
                 {
-                    Id = component.License,
-                    Acknowledgement = component.LicenseEvidence switch
-                    {
-                        LicenseEvidence.Concluded => "concluded",
-                        LicenseEvidence.Declared => "declared",
-                        _ => null
-                    }
+                    Id = expression,
+                    Name = expression is null ? component.License : null,
+                    Acknowledgement = acknowledgement
                 }
             }
         ];
@@ -347,21 +357,31 @@ internal static class CycloneDxSbomWriter
     }
 
     /// <summary>
-    /// Wraps a single license entry within a component's <c>licenses</c> array.
+    /// A single entry within a component's <c>licenses</c> array: either one license or an SPDX expression.
     /// </summary>
     private sealed class CycloneDxLicenseEntry
     {
         [JsonPropertyName("license")]
-        public CycloneDxLicense License { get; init; } = new();
+        public CycloneDxLicense? License { get; init; }
+
+        [JsonPropertyName("expression")]
+        public string? Expression { get; init; }
+
+        [JsonPropertyName("acknowledgement")]
+        public string? Acknowledgement { get; init; }
     }
 
     /// <summary>
-    /// A CycloneDX license identifier, optionally annotated with whether it was declared or concluded.
+    /// A CycloneDX license, identified by its SPDX identifier or, when it is not on the SPDX license list, by its
+    /// name, and optionally annotated with whether it was declared or concluded.
     /// </summary>
     private sealed class CycloneDxLicense
     {
         [JsonPropertyName("id")]
-        public string Id { get; init; } = "";
+        public string? Id { get; init; }
+
+        [JsonPropertyName("name")]
+        public string? Name { get; init; }
 
         [JsonPropertyName("acknowledgement")]
         public string? Acknowledgement { get; init; }
