@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 using PackageGuard.Core.Package;
 
 namespace PackageGuard.Core.Sbom;
@@ -359,6 +360,7 @@ internal static class CycloneDxSbomWriter
     /// <summary>
     /// A single entry within a component's <c>licenses</c> array: either one license or an SPDX expression.
     /// </summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class CycloneDxLicenseEntry
     {
         [JsonPropertyName("license")]
@@ -375,6 +377,7 @@ internal static class CycloneDxSbomWriter
     /// A CycloneDX license, identified by its SPDX identifier or, when it is not on the SPDX license list, by its
     /// name, and optionally annotated with whether it was declared or concluded.
     /// </summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class CycloneDxLicense
     {
         [JsonPropertyName("id")]

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 using PackageGuard.Core.Package;
 
 namespace PackageGuard.Core.Sbom;
@@ -242,6 +243,7 @@ internal static class SpdxSbomWriter
     /// <summary>
     /// Root object of an SPDX 2.3 JSON document.
     /// </summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class SpdxDocument
     {
         [JsonPropertyName("spdxVersion")]
@@ -326,6 +328,7 @@ internal static class SpdxSbomWriter
     /// <summary>
     /// Defines a <c>LicenseRef-</c> identifier for a license that is not on the SPDX license list.
     /// </summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class SpdxExtractedLicense
     {
         [JsonPropertyName("licenseId")]
