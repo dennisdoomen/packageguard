@@ -21,6 +21,7 @@ public class WellKnownLicenseUrlFetcherSpecs
     [DataRow("https://www.gnu.org/licenses/gpl-3.0.html", "GPL-3.0")]
     [DataRow("https://www.gnu.org/licenses/lgpl-2.1.txt", "LGPL-2.1")]
     [DataRow("https://unlicense.org/", "Unlicense")]
+    [DataRow("http://go.microsoft.com/fwlink/?LinkId=329770", "Microsoft .NET Library License")]
     public async Task Recognizes_well_known_license_urls_without_fetching_them(string licenseUrl, string expectedLicense)
     {
         // Arrange
