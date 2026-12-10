@@ -30,7 +30,11 @@ internal static class WellKnownLicenseUrls
         (new Regex(@"^https?://(www\.)?gnu\.org/licenses/lgpl-2\.1(\.[a-z]+)?/?$", RegexOptions.IgnoreCase), "LGPL-2.1"),
         (new Regex(@"^https?://(www\.)?gnu\.org/licenses/lgpl-3\.0(\.[a-z]+)?/?$", RegexOptions.IgnoreCase), "LGPL-3.0"),
         (new Regex(@"^https?://(www\.)?mozilla\.org/(en-US/)?MPL/2\.0/?$", RegexOptions.IgnoreCase), "MPL-2.0"),
-        (new Regex(@"^https?://(www\.)?unlicense\.org/?$", RegexOptions.IgnoreCase), "Unlicense")
+        (new Regex(@"^https?://(www\.)?unlicense\.org/?$", RegexOptions.IgnoreCase), "Unlicense"),
+
+        // The license link of the .NET Core 1.x packages. Microsoft now redirects it to a page that is not the license itself.
+        (new Regex(@"^https?://go\.microsoft\.com/fwlink/\?LinkId=329770$", RegexOptions.IgnoreCase),
+            "Microsoft .NET Library License")
     ];
 
     /// <summary>
