@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NuGet.Versioning;
@@ -68,7 +69,17 @@ public class NpmRegistryMetadataFetcher
     /// <summary>
     /// The number of scoped download-count lookups that are in flight at the same time.
     /// </summary>
-    private const int MaxConcurrentScopedLookups = 8;
+    private const int MaxConcurrentScopedLookups = 2;
+
+    /// <summary>
+    /// The number of times a download-count lookup is attempted when the downloads API answers <c>429</c>.
+    /// </summary>
+    private const int MaxDownloadAttempts = 5;
+
+    /// <summary>
+    /// The longest a download-count lookup waits before it retries, so a large <c>retry-after</c> cannot stall the run.
+    /// </summary>
+    private static readonly TimeSpan MaxDownloadRetryDelay = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// One or more NuGet or NPM feeds that should be completely ignored during the analysis.
@@ -528,12 +539,37 @@ public class NpmRegistryMetadataFetcher
         try
         {
             logger.LogDebug("Fetching download counts from {Url}", downloadsUrl);
-            return JsonDocument.Parse(await httpClient.GetStringAsync(downloadsUrl));
+            return JsonDocument.Parse(await GetDownloadsAsync(downloadsUrl));
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
             logger.LogWarning(ex, "Failed to fetch download counts from {Url}", downloadsUrl);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Requests <paramref name="url"/>, waiting and trying again while the downloads API answers <c>429</c>. A burst
+    /// of scoped lookups quickly runs into that limit.
+    /// </summary>
+    private async Task<string> GetDownloadsAsync(string url)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            using HttpResponseMessage response = await httpClient.GetAsync(url);
+            if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt == MaxDownloadAttempts)
+            {
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync();
+            }
+
+            // The downloads API answers with "retry-after: 0", even though the limit takes a few seconds to clear.
+            TimeSpan? retryAfter = response.Headers.RetryAfter?.Delta;
+            TimeSpan delay = retryAfter > TimeSpan.Zero ? retryAfter.Value : TimeSpan.FromSeconds(Math.Pow(2, attempt));
+            delay = delay < MaxDownloadRetryDelay ? delay : MaxDownloadRetryDelay;
+
+            logger.LogDebug("The NPM downloads API throttled {Url}, retrying in {Delay}", url, delay);
+            await Task.Delay(delay);
         }
     }
 

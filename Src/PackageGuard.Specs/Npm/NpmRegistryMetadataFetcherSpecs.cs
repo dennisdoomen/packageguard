@@ -1,5 +1,7 @@
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -136,6 +138,39 @@ public class NpmRegistryMetadataFetcherSpecs
 
         // Assert
         scoped.DownloadCount.Should().Be(11, "bulk lookups reject scoped names");
+    }
+
+    [TestMethod]
+    public async Task Retries_a_download_count_lookup_that_the_downloads_api_throttled()
+    {
+        // Arrange
+        int downloadRequests = 0;
+        var handler = new ScriptedHttpMessageHandler((request, _) =>
+        {
+            if (request.RequestUri!.Host != "api.npmjs.org")
+            {
+                return ScriptedResponse.Json(Packument);
+            }
+
+            if (Interlocked.Increment(ref downloadRequests) > 1)
+            {
+                return ScriptedResponse.Json("""{"downloads":11}""");
+            }
+
+            HttpResponseMessage throttled = new(HttpStatusCode.TooManyRequests);
+            throttled.Headers.TryAddWithoutValidation("retry-after", "1");
+            return throttled;
+        });
+
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        PackageInfo scoped = CreatePackage("4.17.21", "@acme/widget");
+        await fetcher.FetchMetadataAsync(scoped);
+
+        // Act
+        await fetcher.ResolveDownloadCountsAsync();
+
+        // Assert
+        scoped.DownloadCount.Should().Be(11, "a 429 is retried once the downloads API allows it");
     }
 
     private static PackageInfo CreatePackage(string version, string name = "lodash") =>
