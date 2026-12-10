@@ -73,6 +73,49 @@ public class SpdxSbomWriterSpecs
     }
 
     [TestMethod]
+    [DataRow("MIT OR Apache-2.0", "MIT OR Apache-2.0")]
+    [DataRow("CC BY-SA 4.0", "CC-BY-SA-4.0")]
+    [DataRow("Microsoft .NET Library License", "LicenseRef-Microsoft-.NET-Library-License")]
+    public void Writes_a_license_as_a_valid_spdx_license_expression(string license, string expectedExpression)
+    {
+        SbomModel model = SbomModelBuilder.Build([CreatePackage(license)], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(SpdxSbomWriter.Build(model));
+        JsonElement resolvedPackage = document.RootElement.GetProperty("packages")
+            .EnumerateArray().Single(p => p.GetProperty("name").GetString() == "Contoso.Package");
+
+        resolvedPackage.GetProperty("licenseDeclared").GetString().Should().Be(expectedExpression);
+    }
+
+    [TestMethod]
+    public void Defines_every_license_ref_once()
+    {
+        PackageInfo first = CreatePackage("Microsoft .NET Library License");
+        PackageInfo second = CreatePackage("Microsoft .NET Library License", "Contoso.Other");
+        PackageInfo listed = CreatePackage("MIT", "Contoso.Listed");
+
+        SbomModel model = SbomModelBuilder.Build([first, second, listed], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(SpdxSbomWriter.Build(model));
+        JsonElement license = document.RootElement.GetProperty("hasExtractedLicensingInfos").EnumerateArray()
+            .Should().ContainSingle("SPDX requires every LicenseRef to be defined, and only once").Subject;
+
+        license.GetProperty("licenseId").GetString().Should().Be("LicenseRef-Microsoft-.NET-Library-License");
+        license.GetProperty("name").GetString().Should().Be("Microsoft .NET Library License");
+        license.GetProperty("extractedText").GetString().Should().NotBeNullOrEmpty();
+    }
+
+    [TestMethod]
+    public void Leaves_out_the_license_definitions_when_every_license_is_on_the_spdx_list()
+    {
+        SbomModel model = SbomModelBuilder.Build([CreatePackage("MIT")], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(SpdxSbomWriter.Build(model));
+
+        document.RootElement.TryGetProperty("hasExtractedLicensingInfos", out _).Should().BeFalse();
+    }
+
+    [TestMethod]
     public void Describes_the_root_package_and_relates_direct_and_transitive_dependencies()
     {
         var direct = new PackageInfo
@@ -152,4 +195,14 @@ public class SpdxSbomWriterSpecs
 
         document.RootElement.GetProperty("comment").GetString().Should().Contain("npm");
     }
+
+    private static PackageInfo CreatePackage(string license, string name = "Contoso.Package") =>
+        new()
+        {
+            Name = name,
+            Version = "1.0.0",
+            Source = "nuget",
+            License = license,
+            LicenseEvidence = LicenseEvidence.Declared
+        };
 }

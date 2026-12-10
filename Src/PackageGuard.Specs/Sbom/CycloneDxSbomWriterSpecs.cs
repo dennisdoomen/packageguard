@@ -61,6 +61,33 @@ public class CycloneDxSbomWriterSpecs
     }
 
     [TestMethod]
+    public void Names_a_license_that_is_not_on_the_spdx_list_instead_of_using_it_as_an_id()
+    {
+        SbomModel model = SbomModelBuilder.Build([CreatePackage("Microsoft .NET Library License")], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(CycloneDxSbomWriter.Build(model));
+        JsonElement license = document.RootElement.GetProperty("components")[0].GetProperty("licenses")[0]
+            .GetProperty("license");
+
+        license.TryGetProperty("id", out _).Should().BeFalse("CycloneDX only accepts SPDX identifiers as an id");
+        license.GetProperty("name").GetString().Should().Be("Microsoft .NET Library License");
+        license.GetProperty("acknowledgement").GetString().Should().Be("declared");
+    }
+
+    [TestMethod]
+    public void Writes_a_compound_license_as_an_spdx_expression()
+    {
+        SbomModel model = SbomModelBuilder.Build([CreatePackage("MIT OR Apache-2.0")], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(CycloneDxSbomWriter.Build(model));
+        JsonElement entry = document.RootElement.GetProperty("components")[0].GetProperty("licenses")[0];
+
+        entry.TryGetProperty("license", out _).Should().BeFalse();
+        entry.GetProperty("expression").GetString().Should().Be("MIT OR Apache-2.0");
+        entry.GetProperty("acknowledgement").GetString().Should().Be("declared");
+    }
+
+    [TestMethod]
     public void Attaches_direct_dependencies_to_the_root_and_records_known_transitive_edges()
     {
         var direct = new PackageInfo
@@ -160,4 +187,14 @@ public class CycloneDxSbomWriterSpecs
 
         properties.Should().ContainSingle(p => p.GetProperty("name").GetString() == "packageguard:flat-dependency-graph");
     }
+
+    private static PackageInfo CreatePackage(string license, string name = "Contoso.Package") =>
+        new()
+        {
+            Name = name,
+            Version = "1.0.0",
+            Source = "nuget",
+            License = license,
+            LicenseEvidence = LicenseEvidence.Declared
+        };
 }

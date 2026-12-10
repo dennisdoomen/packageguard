@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using JetBrains.Annotations;
 using PackageGuard.Core.Package;
 
 namespace PackageGuard.Core.Sbom;
@@ -35,6 +36,7 @@ internal static class SpdxSbomWriter
             },
             Packages = BuildPackages(model, spdxIdsByKey),
             Relationships = BuildRelationships(model, spdxIdsByKey),
+            ExtractedLicenses = BuildExtractedLicenses(model),
             Comment = BuildComment(model)
         };
 
@@ -108,11 +110,36 @@ internal static class SpdxSbomWriter
             return (noAssertion, noAssertion);
         }
 
+        string license = SpdxLicense.ToExpression(component.License) ?? SpdxLicense.ToLicenseRef(component.License);
+
         return component.LicenseEvidence switch
         {
-            LicenseEvidence.Concluded => (noAssertion, component.License),
-            _ => (component.License, noAssertion)
+            LicenseEvidence.Concluded => (noAssertion, license),
+            _ => (license, noAssertion)
         };
+    }
+
+    /// <summary>
+    /// Defines every <c>LicenseRef-</c> identifier the packages use for a license that is not on the SPDX license
+    /// list, as SPDX requires, or returns <see langword="null"/> when there are none.
+    /// </summary>
+    private static SpdxExtractedLicense[]? BuildExtractedLicenses(SbomModel model)
+    {
+        SpdxExtractedLicense[] licenses = model.Components
+            .Select(component => component.License)
+            .Where(license => !string.IsNullOrWhiteSpace(license) &&
+                              !license.Equals("Unknown", StringComparison.OrdinalIgnoreCase) &&
+                              SpdxLicense.ToExpression(license) is null)
+            .Select(license => new SpdxExtractedLicense
+            {
+                LicenseId = SpdxLicense.ToLicenseRef(license!),
+                Name = license!,
+                ExtractedText = $"The license text is not included. Its package metadata names it \"{license}\"."
+            })
+            .DistinctBy(license => license.LicenseId, StringComparer.Ordinal)
+            .ToArray();
+
+        return licenses.Length > 0 ? licenses : null;
     }
 
     /// <summary>
@@ -216,6 +243,7 @@ internal static class SpdxSbomWriter
     /// <summary>
     /// Root object of an SPDX 2.3 JSON document.
     /// </summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     private sealed class SpdxDocument
     {
         [JsonPropertyName("spdxVersion")]
@@ -241,6 +269,9 @@ internal static class SpdxSbomWriter
 
         [JsonPropertyName("relationships")]
         public SpdxRelationship[] Relationships { get; init; } = [];
+
+        [JsonPropertyName("hasExtractedLicensingInfos")]
+        public SpdxExtractedLicense[]? ExtractedLicenses { get; init; }
 
         [JsonPropertyName("comment")]
         public string? Comment { get; init; }
@@ -292,6 +323,22 @@ internal static class SpdxSbomWriter
 
         [JsonPropertyName("annotations")]
         public SpdxAnnotation[]? Annotations { get; init; }
+    }
+
+    /// <summary>
+    /// Defines a <c>LicenseRef-</c> identifier for a license that is not on the SPDX license list.
+    /// </summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
+    private sealed class SpdxExtractedLicense
+    {
+        [JsonPropertyName("licenseId")]
+        public string LicenseId { get; init; } = "";
+
+        [JsonPropertyName("extractedText")]
+        public string ExtractedText { get; init; } = "";
+
+        [JsonPropertyName("name")]
+        public string Name { get; init; } = "";
     }
 
     /// <summary>
