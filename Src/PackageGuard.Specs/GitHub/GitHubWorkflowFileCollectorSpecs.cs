@@ -46,7 +46,7 @@ public class GitHubWorkflowFileCollectorSpecs
     }
 
     [TestMethod]
-    public async Task Leaves_workflow_signals_unknown_when_the_root_sample_is_truncated()
+    public async Task Keeps_the_signals_of_the_sampled_workflows_when_a_repository_has_more()
     {
         var handler = new ScriptedHttpMessageHandler((request, _) =>
             request.RequestUri!.ToString().Contains("/contents/.github/workflows?")
@@ -55,13 +55,15 @@ public class GitHubWorkflowFileCollectorSpecs
                      {"path":".github/workflows/3.yml"},{"path":".github/workflows/4.yml"},
                      {"path":".github/workflows/5.yml"},{"path":".github/workflows/6.yml"}]
                     """)
-                : Workflow("jobs: {}\n"));
+                : Workflow("jobs:\n  build:\n    steps:\n      - run: dotnet test\n"));
         using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
 
         Tracked<GitHubWorkflowFileSignals> result =
             await new GitHubWorkflowFileCollector(client).CollectAsync(Repository, [".github"]);
 
-        result.IsComplete.Should().BeFalse();
+        result.IsComplete.Should().BeTrue("an unread workflow can only add a signal, which lowers the risk");
+        result.Value.HasTestSignal.Should().BeTrue();
+        handler.RequestedUrls.Should().NotContain(url => url.Contains("6.yml"), "only a sample of five is read");
     }
 
     [TestMethod]

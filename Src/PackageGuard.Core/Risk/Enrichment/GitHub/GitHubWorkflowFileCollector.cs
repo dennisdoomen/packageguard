@@ -20,8 +20,7 @@ internal sealed class GitHubWorkflowFileCollector
 
     /// <summary>
     /// The number of workflow files read from the repository snapshot, which fetches them all in the same GraphQL
-    /// query. Reading every workflow lets the signals of a repository with many workflows be complete, so its profile
-    /// can be cached instead of fetched again on every run.
+    /// query.
     /// </summary>
     public const int SnapshotWorkflowFileSampleSize = 50;
 
@@ -75,12 +74,9 @@ internal sealed class GitHubWorkflowFileCollector
                 return DetectSignals(string.Empty, string.Empty, rootFiles);
             }
 
+            // A workflow outside the sample can only add a signal, which lowers the risk, so leaving it unread keeps the
+            // score on the safe side and does not make the profile incomplete.
             int sampleSize = repository.Snapshot is null ? WorkflowFileSampleSize : SnapshotWorkflowFileSampleSize;
-            if (paths.Length > sampleSize)
-            {
-                GitHubRequestFailureScope.ReportFailure();
-            }
-
             string[] sample = SelectWorkflowSample(paths, sampleSize).ToArray();
             var reading = new WorkflowReading(sample.Length + ReusableWorkflowLimit);
             foreach (string path in sample)
