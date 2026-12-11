@@ -24,13 +24,14 @@ internal class YarnLockFileParser
     private readonly ILogger logger;
 
     /// <summary>
-    /// Initializes a new instance of <see cref="YarnLockFileParser"/> with an optional logger.
+    /// Initializes a new instance of <see cref="YarnLockFileParser"/> with the specified metadata fetcher and optional logger.
     /// </summary>
+    /// <param name="metadataFetcher">The fetcher used to retrieve additional package metadata from the NPM registry.</param>
     /// <param name="logger">An optional logger; defaults to <see cref="NullLogger.Instance"/> when not provided.</param>
-    public YarnLockFileParser(ILogger? logger = null)
+    public YarnLockFileParser(NpmRegistryMetadataFetcher metadataFetcher, ILogger? logger = null)
     {
+        this.metadataFetcher = metadataFetcher;
         this.logger = logger ?? NullLogger.Instance;
-        metadataFetcher = new NpmRegistryMetadataFetcher(this.logger);
     }
 
     /// <summary>
