@@ -67,14 +67,9 @@ public class NpmRegistryMetadataFetcher
     private const int MaxNamesPerBulkLookup = 128;
 
     /// <summary>
-    /// The number of scoped download-count lookups that are in flight at the same time.
-    /// </summary>
-    private const int MaxConcurrentScopedLookups = 2;
-
-    /// <summary>
     /// The number of times a download-count lookup is attempted when the downloads API answers <c>429</c>.
     /// </summary>
-    private const int MaxDownloadAttempts = 5;
+    private const int MaxDownloadAttempts = 8;
 
     /// <summary>
     /// The longest a download-count lookup waits before it retries, so a large <c>retry-after</c> cannot stall the run.
@@ -510,11 +505,15 @@ public class NpmRegistryMetadataFetcher
     /// <summary>
     /// Looks up the scoped packages, which the downloads API only answers for one at a time.
     /// </summary>
+    /// <remarks>
+    /// The lookups run one after the other, so while one waits for the rate limit to clear, no other lookup keeps it
+    /// from clearing.
+    /// </remarks>
     private async Task ResolveScopedDownloadCountsAsync(PackageInfo[] packages)
     {
-        foreach (PackageInfo[] chunk in packages.Chunk(MaxConcurrentScopedLookups))
+        foreach (PackageInfo package in packages)
         {
-            await Task.WhenAll(chunk.Select(ResolveScopedDownloadCountAsync));
+            await ResolveScopedDownloadCountAsync(package);
         }
     }
 
