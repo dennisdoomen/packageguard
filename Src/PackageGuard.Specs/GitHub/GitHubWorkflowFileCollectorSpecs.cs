@@ -33,7 +33,7 @@ public class GitHubWorkflowFileCollectorSpecs
     }
 
     [TestMethod]
-    public async Task Follows_a_local_workflow_that_is_referenced_the_way_the_actions_lockfile_writes_it()
+    public async Task The_signals_include_a_local_workflow_that_the_actions_lockfile_syntax_references()
     {
         // Arrange
         var handler = new ScriptedHttpMessageHandler((request, _) =>
