@@ -201,6 +201,12 @@ internal sealed class GitHubWorkflowFileCollector
     private static (GitHubRepositoryContext? Repository, string? Path) ResolveReference(
         GitHubRepositoryContext repository, string reference)
     {
+        // A repository that uses the GitHub Actions lockfile writes "$/" instead of "./" for its own workflows.
+        if (reference.StartsWith("$/", StringComparison.Ordinal))
+        {
+            reference = "." + reference[1..];
+        }
+
         if (reference.StartsWith("./.github/workflows/", StringComparison.Ordinal) &&
             IsWorkflowFileName(reference["./.github/workflows/".Length..]))
         {
