@@ -122,6 +122,27 @@ public class RiskCacheFreshnessSpecs
     }
 
     [TestMethod]
+    public void A_package_is_found_regardless_of_the_casing_its_feed_uses_for_the_id()
+    {
+        // Arrange
+        var collection = new PackageInfoCollection(NullLogger.Instance, CreateSettings());
+        collection.Add(new PackageInfo
+        {
+            Name = "bogus",
+            Version = "2.0.0",
+            SourceUrl = Source.PackageSource.Source
+        });
+
+        collection.Clear();
+
+        // Act
+        PackageInfo package = collection.Find("Bogus", "2.0.0", [Source]);
+
+        // Assert
+        package.Should().NotBeNull();
+    }
+
+    [TestMethod]
     public async Task Keeps_reusing_the_cache_when_risk_reporting_is_off()
     {
         // Arrange

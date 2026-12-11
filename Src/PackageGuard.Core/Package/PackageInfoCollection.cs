@@ -248,7 +248,8 @@ public class PackageInfoCollection(ILogger logger, AnalyzerSettings? settings = 
     /// </summary>
     private static bool MatchesPackage(PackageInfo package, string name, string version, string[] sourceUrls)
     {
-        return package.Name == name &&
+        // NuGet package IDs are case-insensitive, and a feed may return an ID in different casing than the project uses.
+        return package.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
                package.Version == version &&
                sourceUrls.Contains(package.SourceUrl, StringComparer.OrdinalIgnoreCase);
     }
