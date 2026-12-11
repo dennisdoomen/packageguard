@@ -1,11 +1,15 @@
+using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Meziantou.Extensions.Logging.InMemory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PackageGuard.Core;
 using PackageGuard.Core.Npm;
 using PackageGuard.Core.Package;
+using PackageGuard.Specs.Common;
 using Pathy;
 
 namespace PackageGuard.Specs.Npm;
@@ -13,6 +17,47 @@ namespace PackageGuard.Specs.Npm;
 [TestClass]
 public class YarnLockFileParserSpecs
 {
+    [TestMethod]
+    public async Task Queues_the_packages_in_the_given_fetcher_so_their_download_counts_can_be_resolved()
+    {
+        // Arrange
+        ChainablePath projectFolder = ChainablePath.Temp / Path.GetRandomFileName();
+        Directory.CreateDirectory(projectFolder);
+        ChainablePath yarnLockPath = projectFolder / "yarn.lock";
+        File.WriteAllText(yarnLockPath,
+            """
+            # yarn lockfile v1
+
+            yarn-spec-only-package@1.0.0:
+              version "1.0.0"
+              resolved "https://registry.npmjs.org/yarn-spec-only-package/-/yarn-spec-only-package-1.0.0.tgz"
+            """);
+
+        var handler = new ScriptedHttpMessageHandler((request, _) =>
+            request.RequestUri!.Host == "api.npmjs.org"
+                ? ScriptedResponse.Json("""{"downloads":42,"package":"yarn-spec-only-package"}""")
+                : ScriptedResponse.Json(
+                    """{"name":"yarn-spec-only-package","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}"""));
+
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new YarnLockFileParser(fetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(yarnLockPath.ToString(), packages);
+            await fetcher.ResolveDownloadCountsAsync();
+
+            // Assert
+            packages.Should().ContainSingle().Which.DownloadCount.Should().Be(42);
+        }
+        finally
+        {
+            projectFolder.DeleteFileOrDirectory();
+        }
+    }
+
     [TestMethod]
     public async Task Can_collect_package_metadata_from_yarn_lock_file()
     {
@@ -22,7 +67,7 @@ public class YarnLockFileParserSpecs
         var yarnLockPath = (testProject / "yarn.lock").ToString();
         var projectPath = testProject.ToString();
 
-        var loader = new YarnLockFileParser(loggingProvider.CreateLogger(""));
+        var loader = new YarnLockFileParser(new NpmRegistryMetadataFetcher(NullLogger.Instance), loggingProvider.CreateLogger(""));
 
         var packages = new PackageInfoCollection(loggingProvider.CreateLogger(""));
 
@@ -53,7 +98,7 @@ public class YarnLockFileParserSpecs
     {
         // Arrange
         var loggingProvider = new InMemoryLoggerProvider();
-        var loader = new YarnLockFileParser(loggingProvider.CreateLogger(""));
+        var loader = new YarnLockFileParser(new NpmRegistryMetadataFetcher(NullLogger.Instance), loggingProvider.CreateLogger(""));
 
         var packages = new PackageInfoCollection(loggingProvider.CreateLogger(""));
 
@@ -73,7 +118,7 @@ public class YarnLockFileParserSpecs
         var testProject = ChainablePath.Current / "TestCases" / "Yarn2App";
         var yarnLockPath = (testProject / "yarn-v2.lock").ToString();
 
-        var loader = new YarnLockFileParser(loggingProvider.CreateLogger(""));
+        var loader = new YarnLockFileParser(new NpmRegistryMetadataFetcher(NullLogger.Instance), loggingProvider.CreateLogger(""));
 
         var packages = new PackageInfoCollection(loggingProvider.CreateLogger(""));
 
@@ -98,7 +143,7 @@ public class YarnLockFileParserSpecs
         var yarnV2LockPath = (testProject / "yarn-v2.lock").ToString();
         var projectPath = testProject.ToString();
 
-        var loader = new YarnLockFileParser(loggingProvider.CreateLogger(""));
+        var loader = new YarnLockFileParser(new NpmRegistryMetadataFetcher(NullLogger.Instance), loggingProvider.CreateLogger(""));
 
         var packages = new PackageInfoCollection(loggingProvider.CreateLogger(""));
 

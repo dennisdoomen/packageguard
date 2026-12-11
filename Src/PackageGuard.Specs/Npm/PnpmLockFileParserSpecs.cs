@@ -2,6 +2,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Meziantou.Extensions.Logging.InMemory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PackageGuard.Core;
 using PackageGuard.Core.Npm;
@@ -22,7 +23,7 @@ public class PnpmLockFileParserSpecs
         var pnpmLockPath = (testProject / "pnpm-lock.yaml").ToString();
         var projectPath = testProject.ToString();
 
-        var loader = new PnpmLockFileParser(loggingProvider.CreateLogger(""));
+        var loader = new PnpmLockFileParser(new NpmRegistryMetadataFetcher(NullLogger.Instance), loggingProvider.CreateLogger(""));
 
         var packages = new PackageInfoCollection(loggingProvider.CreateLogger(""));
 
@@ -48,7 +49,7 @@ public class PnpmLockFileParserSpecs
     {
         // Arrange
         var loggingProvider = new InMemoryLoggerProvider();
-        var loader = new PnpmLockFileParser(loggingProvider.CreateLogger(""));
+        var loader = new PnpmLockFileParser(new NpmRegistryMetadataFetcher(NullLogger.Instance), loggingProvider.CreateLogger(""));
 
         var packages = new PackageInfoCollection(loggingProvider.CreateLogger(""));
 
@@ -68,7 +69,7 @@ public class PnpmLockFileParserSpecs
         var testProject = ChainablePath.Current / "TestCases" / "PnpmApp";
         var pnpmLockPath = (testProject / "pnpm-lock.yaml").ToString();
 
-        var loader = new PnpmLockFileParser(loggingProvider.CreateLogger(""));
+        var loader = new PnpmLockFileParser(new NpmRegistryMetadataFetcher(NullLogger.Instance), loggingProvider.CreateLogger(""));
 
         var packages = new PackageInfoCollection(loggingProvider.CreateLogger(""));
 
