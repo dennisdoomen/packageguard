@@ -201,16 +201,10 @@ internal sealed class GitHubWorkflowFileCollector
     private static (GitHubRepositoryContext? Repository, string? Path) ResolveReference(
         GitHubRepositoryContext repository, string reference)
     {
-        // A repository that uses the GitHub Actions lockfile writes "$/" instead of "./" for its own workflows.
-        if (reference.StartsWith("$/", StringComparison.Ordinal))
+        string? localPath = FindLocalWorkflowPath(reference);
+        if (localPath is not null)
         {
-            reference = "." + reference[1..];
-        }
-
-        if (reference.StartsWith("./.github/workflows/", StringComparison.Ordinal) &&
-            IsWorkflowFileName(reference["./.github/workflows/".Length..]))
-        {
-            return (repository, reference[2..]);
+            return (repository, localPath);
         }
 
         int at = reference.LastIndexOf('@');
@@ -227,6 +221,24 @@ internal sealed class GitHubWorkflowFileCollector
         string apiRoot = $"https://api.github.com/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(name)}";
         return (new GitHubRepositoryContext(apiRoot, reference[(at + 1)..], owner, name, false, string.Empty, null),
             $".github/workflows/{parts[4]}");
+    }
+
+    /// <summary>
+    /// Returns the path of a workflow in the same repository, or <see langword="null"/> if the reference points elsewhere.
+    /// </summary>
+    /// <remarks>
+    /// A repository that uses the GitHub Actions lockfile starts such a reference with <c>$/</c> instead of <c>./</c>.
+    /// </remarks>
+    private static string? FindLocalWorkflowPath(string reference)
+    {
+        bool isLocal = reference.StartsWith("./", StringComparison.Ordinal) ||
+                       reference.StartsWith("$/", StringComparison.Ordinal);
+
+        string path = isLocal ? reference[2..] : string.Empty;
+        return path.StartsWith(".github/workflows/", StringComparison.Ordinal) &&
+               IsWorkflowFileName(path[".github/workflows/".Length..])
+            ? path
+            : null;
     }
 
     private static bool IsWorkflowFileName(string name) =>
