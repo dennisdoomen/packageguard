@@ -46,10 +46,15 @@ public class NpmProjectAnalysisStrategy(GetPolicyByProject policyByProject, ILog
 
             ProjectPolicy policy = policyByProject(lockFile.Directory);
 
+            // Only the risk score uses the download counts, so they are not looked up when no risk is scored.
+            // ponytail: a risk rule in the policy of a .NET project also scores the npm packages, but without their
+            // download counts. Look at every project's policy if that combination turns out to matter.
+            bool isRiskScored = settings.ReportRisk || policy.DenyList.HasRiskPolicies;
+
             await CollectPackageMetadataFrom(lockFile, settings, packages, new NpmRegistryMetadataFetcher(logger)
             {
                 IgnoredFeeds = policy.IgnoredFeeds
-            });
+            }, isRiskScored);
 
             violations.AddRange(VerifyAgainstPolicy(packages, policy));
         }
@@ -88,7 +93,7 @@ public class NpmProjectAnalysisStrategy(GetPolicyByProject policyByProject, ILog
     }
 
     private async Task CollectPackageMetadataFrom(ChainablePath lockFile, AnalyzerSettings settings,
-        PackageInfoCollection packages, NpmRegistryMetadataFetcher metadataFetcher)
+        PackageInfoCollection packages, NpmRegistryMetadataFetcher metadataFetcher, bool resolveDownloadCounts)
     {
         if (settings.NpmPackageManager == NpmPackageManager.Npm)
         {
@@ -106,7 +111,10 @@ public class NpmProjectAnalysisStrategy(GetPolicyByProject policyByProject, ILog
             await parser.CollectPackageMetadata(lockFile.ToString(), packages);
         }
 
-        await metadataFetcher.ResolveDownloadCountsAsync();
+        if (resolveDownloadCounts)
+        {
+            await metadataFetcher.ResolveDownloadCountsAsync();
+        }
     }
 
     private void DetectPackageManager(string projectOrSolutionPath, AnalyzerSettings settings)
