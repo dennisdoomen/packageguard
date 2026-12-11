@@ -360,9 +360,13 @@ public class PackageInfoCollection(ILogger logger, AnalyzerSettings? settings = 
     /// <summary>
     /// Returns <c>true</c> if the cached package entry is fresh enough to be reused without refetching risk data.
     /// </summary>
+    /// <remarks>
+    /// A package that an earlier project of the same run already used was fetched or checked during this run, so it
+    /// is reused even though it only gets its cache time stamp when the cache is written.
+    /// </remarks>
     private bool ShouldReuseCachedPackage(PackageInfo package)
     {
-        if (settings?.ReportRisk != true || settings.ReadOnlyCache)
+        if (package.IsUsed || settings?.ReportRisk != true || settings.ReadOnlyCache)
         {
             return true;
         }

@@ -100,6 +100,28 @@ public class RiskCacheFreshnessSpecs
     }
 
     [TestMethod]
+    public void A_package_fetched_for_one_project_is_reused_for_the_next_project_of_the_same_run()
+    {
+        // Arrange
+        var collection = new PackageInfoCollection(NullLogger.Instance, CreateSettings());
+        collection.Add(new PackageInfo
+        {
+            Name = "Bogus",
+            Version = "2.0.0",
+            SourceUrl = Source.PackageSource.Source,
+            License = "MIT"
+        });
+
+        collection.Clear();
+
+        // Act
+        PackageInfo package = collection.Find("Bogus", "2.0.0", [Source]);
+
+        // Assert
+        package.Should().BeEquivalentTo(new { License = "MIT" });
+    }
+
+    [TestMethod]
     public async Task Keeps_reusing_the_cache_when_risk_reporting_is_off()
     {
         // Arrange
