@@ -54,6 +54,27 @@ public class ProjectAnalyzerSpecs
     }
 
     [TestMethod]
+    public async Task Does_not_look_up_download_counts_when_no_risk_is_scored()
+    {
+        // Arrange
+        var project = ChainablePath.Current / "TestCases" / "NpmApp";
+
+        var analyzer = new ProjectAnalyzer(licenseFetcher)
+        {
+            Logger = ConsoleTestLogger.Create("Test")
+        };
+
+        // Act
+        AnalysisResult result = await analyzer.ExecuteAnalysisWithRisk(project, new AnalyzerSettings(),
+            _ => new ProjectPolicy { AllowList = new AllowList { Licenses = ["MIT"] } });
+
+        // Assert
+        result.Packages.Should().Contain(package => package.Source == "npm" && package.License != null);
+        result.Packages.Should().OnlyContain(package => package.DownloadCount == null,
+            "only the risk score uses the download counts");
+    }
+
+    [TestMethod]
     public async Task Can_analyze_npm_projects_without_lock_file()
     {
         // Arrange
