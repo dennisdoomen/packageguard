@@ -33,6 +33,30 @@ public class GitHubWorkflowFileCollectorSpecs
     }
 
     [TestMethod]
+    public async Task Follows_a_local_workflow_that_is_referenced_the_way_the_actions_lockfile_writes_it()
+    {
+        var handler = new ScriptedHttpMessageHandler((request, _) =>
+        {
+            string url = Uri.UnescapeDataString(request.RequestUri!.ToString());
+            if (url.Contains("/contents/.github/workflows?"))
+            {
+                return ScriptedResponse.Json("""[{"path":".github/workflows/main.yml"}]""");
+            }
+
+            return url.Contains("/contents/.github/workflows/main.yml")
+                ? Workflow("jobs:\n  build:\n    uses: $/.github/workflows/build.yml\n")
+                : Workflow("jobs:\n  build:\n    steps:\n      - run: dotnet test\n");
+        });
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+
+        Tracked<GitHubWorkflowFileSignals> result =
+            await new GitHubWorkflowFileCollector(client).CollectAsync(Repository, [".github"]);
+
+        result.IsComplete.Should().BeTrue();
+        result.Value.HasTestSignal.Should().BeTrue();
+    }
+
+    [TestMethod]
     public async Task Leaves_workflow_signals_unknown_when_a_reference_is_inaccessible()
     {
         var handler = new ScriptedHttpMessageHandler((request, _) =>
