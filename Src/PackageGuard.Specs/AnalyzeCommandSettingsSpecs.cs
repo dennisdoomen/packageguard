@@ -1,3 +1,4 @@
+using System;
 using System.Threading;
 using FluentAssertions;
 using JetBrains.Annotations;
@@ -61,6 +62,54 @@ public class AnalyzeCommandSettingsSpecs
         settings.Should().NotBeNull();
         settings.ReportRisk.Should().BeTrue();
         settings.GetReportRiskPath().Should().Be(expectedPath);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void The_deny_as_warning_environment_variable_downgrades_denials_when_the_flag_is_absent()
+    {
+        // Arrange
+        var app = new CommandApp<CapturingCommand>();
+        app.Configure(configurator => configurator.PropagateExceptions());
+        string originalValue = Environment.GetEnvironmentVariable("PACKAGEGUARD_DENY_AS_WARNING");
+        Environment.SetEnvironmentVariable("PACKAGEGUARD_DENY_AS_WARNING", "true");
+
+        try
+        {
+            // Act
+            app.Run([]);
+
+            // Assert
+            CapturingCommand.LastSettings.TreatDenyAsWarning.Should().BeTrue();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PACKAGEGUARD_DENY_AS_WARNING", originalValue);
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void The_github_api_key_is_taken_from_the_environment_when_the_option_is_absent()
+    {
+        // Arrange
+        var app = new CommandApp<CapturingCommand>();
+        app.Configure(configurator => configurator.PropagateExceptions());
+        string originalValue = Environment.GetEnvironmentVariable("GITHUB_API_KEY");
+        Environment.SetEnvironmentVariable("GITHUB_API_KEY", "key-from-environment");
+
+        try
+        {
+            // Act
+            app.Run([]);
+
+            // Assert
+            CapturingCommand.LastSettings.GitHubApiKey.Should().Be("key-from-environment");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GITHUB_API_KEY", originalValue);
+        }
     }
 
     /// <summary>

@@ -38,7 +38,13 @@ public class AnalyzeCommandSettings : CommandSettings
     [Description(
         "Downgrade deny-list violations to warnings instead of failing the build. Defaults to true if the PACKAGEGUARD_DENY_AS_WARNING environment variable is set to anything other than \"false\", or false if it is unset.")]
     [CommandOption("--treat-deny-as-warning|--treatdenyaswarning")]
-    public bool TreatDenyAsWarning { get; set; } = IsEnvironmentVariablePresentAndNotFalse("PACKAGEGUARD_DENY_AS_WARNING");
+    public bool TreatDenyAsWarning
+    {
+        // Spectre.Console.Cli assigns false to a bool flag that is absent from the command line, which would
+        // overwrite a property initializer. So read the environment variable here, after binding.
+        get => field || IsEnvironmentVariablePresentAndNotFalse("PACKAGEGUARD_DENY_AS_WARNING");
+        set;
+    }
 
     [Description("Force restoring the NuGet dependencies, even if the lockfile is up-to-date")]
     [CommandOption("-f|--force-restore|--forcerestore")]
