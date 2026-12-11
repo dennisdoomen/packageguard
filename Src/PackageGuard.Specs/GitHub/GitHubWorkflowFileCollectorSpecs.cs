@@ -35,6 +35,7 @@ public class GitHubWorkflowFileCollectorSpecs
     [TestMethod]
     public async Task Follows_a_local_workflow_that_is_referenced_the_way_the_actions_lockfile_writes_it()
     {
+        // Arrange
         var handler = new ScriptedHttpMessageHandler((request, _) =>
         {
             string url = Uri.UnescapeDataString(request.RequestUri!.ToString());
@@ -49,9 +50,11 @@ public class GitHubWorkflowFileCollectorSpecs
         });
         using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
 
+        // Act
         Tracked<GitHubWorkflowFileSignals> result =
             await new GitHubWorkflowFileCollector(client).CollectAsync(Repository, [".github"]);
 
+        // Assert
         result.IsComplete.Should().BeTrue();
         result.Value.HasTestSignal.Should().BeTrue();
     }
