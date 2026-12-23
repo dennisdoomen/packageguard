@@ -22,7 +22,7 @@
     <PackageReference Include="Serilog" Version="4.4.2" />
     <PackageReference Include="SharpCompress" Version="0.50.12" />
     <!-- Pins the transitive dependency of Fallout to the version that fixes GHSA-7hqp-7c5m-4vq6 -->
-    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.16" />
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="11.0.1" />
   </ItemGroup>
 
 </Project>
