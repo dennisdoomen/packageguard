@@ -120,6 +120,23 @@ public class CycloneDxSbomWriterSpecs
     }
 
     [TestMethod]
+    [DataRow("git@github.com:org/repo.git")]
+    [DataRow("{org}")]
+    public void Leaves_out_a_repository_url_that_is_not_an_absolute_uri(string repositoryUrl)
+    {
+        PackageInfo package = CreatePackage("MIT");
+        package.RepositoryUrl = repositoryUrl;
+        package.LicenseUrl = "https://licenses.nuget.org/MIT";
+
+        SbomModel model = SbomModelBuilder.Build([package], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(CycloneDxSbomWriter.Build(model));
+        JsonElement references = document.RootElement.GetProperty("components")[0].GetProperty("externalReferences");
+
+        references.EnumerateArray().Select(r => r.GetProperty("type").GetString()).Should().Equal("license");
+    }
+
+    [TestMethod]
     public void Attaches_direct_dependencies_to_the_root_and_records_known_transitive_edges()
     {
         var direct = new PackageInfo

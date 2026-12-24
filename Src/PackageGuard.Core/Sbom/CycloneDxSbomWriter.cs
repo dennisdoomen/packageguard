@@ -169,11 +169,6 @@ internal static class CycloneDxSbomWriter
             return null;
         }
 
-        if (!url.Any(char.IsWhiteSpace))
-        {
-            return url;
-        }
-
         return Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri) ? uri.AbsoluteUri : null;
     }
 
