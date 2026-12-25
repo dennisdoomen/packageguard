@@ -88,6 +88,55 @@ public class CycloneDxSbomWriterSpecs
     }
 
     [TestMethod]
+    public void Percent_encodes_a_license_url_that_contains_the_spaces_of_a_license_expression()
+    {
+        PackageInfo package = CreatePackage("MS-PL OR Apache-2.0");
+        package.RepositoryUrl = "https://github.com/JoshClose/CsvHelper";
+        package.LicenseUrl = "https://licenses.nuget.org/MS-PL OR Apache-2.0";
+
+        SbomModel model = SbomModelBuilder.Build([package], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(CycloneDxSbomWriter.Build(model));
+        JsonElement references = document.RootElement.GetProperty("components")[0].GetProperty("externalReferences");
+
+        references.EnumerateArray().Select(r => r.GetProperty("url").GetString()).Should().Equal(
+            "https://github.com/JoshClose/CsvHelper",
+            "https://licenses.nuget.org/MS-PL%20OR%20Apache-2.0");
+    }
+
+    [TestMethod]
+    public void Leaves_out_a_license_url_that_cannot_be_turned_into_a_valid_reference()
+    {
+        PackageInfo package = CreatePackage("MIT");
+        package.RepositoryUrl = "https://github.com/JoshClose/CsvHelper";
+        package.LicenseUrl = "see the license file in the package";
+
+        SbomModel model = SbomModelBuilder.Build([package], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(CycloneDxSbomWriter.Build(model));
+        JsonElement references = document.RootElement.GetProperty("components")[0].GetProperty("externalReferences");
+
+        references.EnumerateArray().Select(r => r.GetProperty("type").GetString()).Should().Equal("vcs");
+    }
+
+    [TestMethod]
+    [DataRow("git@github.com:org/repo.git")]
+    [DataRow("{org}")]
+    public void Leaves_out_a_repository_url_that_is_not_an_absolute_uri(string repositoryUrl)
+    {
+        PackageInfo package = CreatePackage("MIT");
+        package.RepositoryUrl = repositoryUrl;
+        package.LicenseUrl = "https://licenses.nuget.org/MIT";
+
+        SbomModel model = SbomModelBuilder.Build([package], "Contoso.sln");
+
+        using JsonDocument document = JsonDocument.Parse(CycloneDxSbomWriter.Build(model));
+        JsonElement references = document.RootElement.GetProperty("components")[0].GetProperty("externalReferences");
+
+        references.EnumerateArray().Select(r => r.GetProperty("type").GetString()).Should().Equal("license");
+    }
+
+    [TestMethod]
     public void Attaches_direct_dependencies_to_the_root_and_records_known_transitive_edges()
     {
         var direct = new PackageInfo

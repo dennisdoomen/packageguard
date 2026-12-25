@@ -144,17 +144,32 @@ internal static class CycloneDxSbomWriter
     {
         List<CycloneDxExternalReference> references = [];
 
-        if (!string.IsNullOrWhiteSpace(component.RepositoryUrl))
+        if (ToIriReference(component.RepositoryUrl) is { } repositoryUrl)
         {
-            references.Add(new CycloneDxExternalReference { Type = "vcs", Url = component.RepositoryUrl });
+            references.Add(new CycloneDxExternalReference { Type = "vcs", Url = repositoryUrl });
         }
 
-        if (!string.IsNullOrWhiteSpace(component.LicenseUrl))
+        if (ToIriReference(component.LicenseUrl) is { } licenseUrl)
         {
-            references.Add(new CycloneDxExternalReference { Type = "license", Url = component.LicenseUrl });
+            references.Add(new CycloneDxExternalReference { Type = "license", Url = licenseUrl });
         }
 
         return references.Count > 0 ? references.ToArray() : null;
+    }
+
+    /// <summary>
+    /// CycloneDX only accepts RFC 3987 IRI-references, which cannot contain whitespace. NuGet exposes license URLs
+    /// of a license expression unescaped (<c>https://licenses.nuget.org/MIT OR Apache-2.0</c>), so those are
+    /// percent-encoded. A URL that cannot be repaired is left out instead of invalidating the whole document.
+    /// </summary>
+    private static string? ToIriReference(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri) ? uri.AbsoluteUri : null;
     }
 
     /// <summary>
