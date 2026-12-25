@@ -57,16 +57,38 @@ public class NuGetPackageAnalyzerSpecs
     public async Task Can_prefer_repository_metadata_over_project_url()
     {
         // Arrange
+        ChainablePath packagesFolder = ChainablePath.Temp / Path.GetRandomFileName();
+        ChainablePath packageFolder = packagesFolder / "fluentassertions" / "8.11.0";
+        Directory.CreateDirectory(packageFolder);
+        File.WriteAllText(packageFolder / "fluentassertions.nuspec",
+            """
+            <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+              <metadata>
+                <id>FluentAssertions</id>
+                <version>8.11.0</version>
+                <repository type="git" url="https://github.com/fluentassertions/fluentassertions" />
+              </metadata>
+            </package>
+            """);
+
+        ChainablePath projectPath = CreateProjectWithNuGetConfig(
+            $"""
+            <configuration>
+              <config>
+                <add key="globalPackagesFolder" value="{packagesFolder}" />
+              </config>
+              <packageSources>
+                <clear />
+                <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+              </packageSources>
+            </configuration>
+            """);
+
         var analyzer = new NuGetPackageAnalyzer(nullLogger, new LicenseFetcher(nullLogger));
         var packages = new PackageInfoCollection(nullLogger);
 
         // Act
-
-        // Must match the FluentAssertions PackageReference version in this project, since the nuspec this test relies
-        // on is only present in the local NuGet cache for the version that was actually restored.
-        await analyzer.CollectPackageMetadata(ChainablePath.Current.Parent.Parent, "FluentAssertions",
-            NuGetVersion.Parse("8.11.0"),
-            packages);
+        await analyzer.CollectPackageMetadata(projectPath, "FluentAssertions", NuGetVersion.Parse("8.11.0"), packages);
 
         // Assert
         packages.Should().ContainSingle();
