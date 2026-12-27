@@ -112,10 +112,12 @@ public class NpmRegistryMetadataFetcher
 
             string jsonContent = await GetPackumentAsync(registryUrl);
             using JsonDocument doc = JsonDocument.Parse(jsonContent);
-            JsonElement root = doc.RootElement;
+            // The packument is the registry document that describes all versions of a package.
+            JsonElement packument = doc.RootElement;
 
-            ParseVersionMetadata(package, root);
-            ParsePackageMetadata(package, root);
+            ParseVersionMetadata(package, packument);
+            ParseInstallScripts(package, packument);
+            ParsePackageMetadata(package, packument);
 
             QueueDownloadCount(package);
         }
@@ -179,9 +181,9 @@ public class NpmRegistryMetadataFetcher
     }
 
     /// <summary>Parses version-specific metadata: published date, latest stable version, and version lag.</summary>
-    private static void ParseVersionMetadata(PackageInfo package, JsonElement root)
+    private static void ParseVersionMetadata(PackageInfo package, JsonElement packument)
     {
-        JsonElement timeElement = root.TryGetProperty("time", out JsonElement parsedTimeElement) &&
+        JsonElement timeElement = packument.TryGetProperty("time", out JsonElement parsedTimeElement) &&
                                   parsedTimeElement.ValueKind == JsonValueKind.Object
             ? parsedTimeElement
             : default;
@@ -193,7 +195,7 @@ public class NpmRegistryMetadataFetcher
             package.PublishedAt = publishedAt;
         }
 
-        if (!root.TryGetProperty("dist-tags", out JsonElement distTagsElement) ||
+        if (!packument.TryGetProperty("dist-tags", out JsonElement distTagsElement) ||
             distTagsElement.ValueKind != JsonValueKind.Object ||
             !distTagsElement.TryGetProperty("latest", out JsonElement latestElement))
         {
@@ -237,6 +239,37 @@ public class NpmRegistryMetadataFetcher
     }
 
     /// <summary>
+    /// Reads the install lifecycle scripts from the exact version, not package-level or latest-version metadata.
+    /// </summary>
+    private static void ParseInstallScripts(PackageInfo package, JsonElement packument)
+    {
+        if (FindExactVersionMetadata(packument, package.Version) is not { } versionMetadata)
+        {
+            // Without metadata of this version, we cannot tell whether it has scripts, so the status must not become false.
+            return;
+        }
+
+        List<NpmInstallScript> scripts = [];
+        if (versionMetadata.TryGetProperty("scripts", out JsonElement scriptsElement) &&
+            scriptsElement.ValueKind == JsonValueKind.Object)
+        {
+            foreach (string name in new[] { "preinstall", "install", "postinstall" })
+            {
+                if (scriptsElement.TryGetProperty(name, out JsonElement commandElement) &&
+                    commandElement.ValueKind == JsonValueKind.String &&
+                    commandElement.GetString() is { } command &&
+                    command.IsNotNullOrWhiteSpace())
+                {
+                    scripts.Add(new NpmInstallScript(name, command));
+                }
+            }
+        }
+
+        package.InstallScripts = scripts.ToArray();
+        package.HasInstallScripts = package.HasInstallScripts is true || scripts.Count > 0;
+    }
+
+    /// <summary>
     /// Reads a license value, which is normally a string but may also be the legacy <c>{ "type": "MIT" }</c> object.
     /// </summary>
     private static string? GetLicenseText(JsonElement element)
@@ -251,9 +284,9 @@ public class NpmRegistryMetadataFetcher
     }
 
     /// <summary>Parses license, repository URL, deprecation status, and license URL from the registry response.</summary>
-    private void ParsePackageMetadata(PackageInfo package, JsonElement root)
+    private void ParsePackageMetadata(PackageInfo package, JsonElement packument)
     {
-        JsonElement currentVersionMetadata = TryGetCurrentVersionMetadata(root, package.Version);
+        JsonElement currentVersionMetadata = TryGetCurrentVersionMetadata(packument, package.Version);
 
         // Extract license if not already present
         if (package.License is null)
@@ -263,7 +296,7 @@ public class NpmRegistryMetadataFetcher
             {
                 package.License = GetLicenseText(currentLicenseElement);
             }
-            else if (root.TryGetProperty("license", out JsonElement licenseElement))
+            else if (packument.TryGetProperty("license", out JsonElement licenseElement))
             {
                 package.License = GetLicenseText(licenseElement);
             }
@@ -283,7 +316,7 @@ public class NpmRegistryMetadataFetcher
                                             currentVersionMetadata.TryGetProperty("repository",
                                                 out JsonElement versionRepositoryElement)
                 ? versionRepositoryElement
-                : root.TryGetProperty("repository", out JsonElement rootRepositoryElement)
+                : packument.TryGetProperty("repository", out JsonElement rootRepositoryElement)
                     ? rootRepositoryElement
                     : default;
 
@@ -411,21 +444,42 @@ public class NpmRegistryMetadataFetcher
 
     /// <summary>
     /// Tries to retrieve the version-specific metadata element from the registry response,
-    /// falling back to the root element when the specific version entry is absent.
+    /// falling back to the packument itself when the specific version entry is absent.
     /// </summary>
-    /// <param name="root">The root JSON element of the registry response.</param>
+    /// <param name="packument">The packument: the registry document that describes all versions of a package.</param>
     /// <param name="version">The package version to look up.</param>
-    /// <returns>The version-level <see cref="JsonElement"/>, or <paramref name="root"/> when not found.</returns>
-    private static JsonElement TryGetCurrentVersionMetadata(JsonElement root, string version)
+    /// <returns>The version-level <see cref="JsonElement"/>, or <paramref name="packument"/> when not found.</returns>
+    private static JsonElement TryGetCurrentVersionMetadata(JsonElement packument, string version)
     {
-        if (root.TryGetProperty("versions", out JsonElement versionsElement) &&
+        if (packument.TryGetProperty("versions", out JsonElement versionsElement) &&
             versionsElement.ValueKind == JsonValueKind.Object &&
             versionsElement.TryGetProperty(version, out JsonElement versionElement))
         {
             return versionElement;
         }
 
-        return root;
+        return packument;
+    }
+
+    /// <summary>
+    /// Finds the metadata of exactly the given version in the registry response. Unlike
+    /// <see cref="TryGetCurrentVersionMetadata"/>, it does not fall back to the packument itself, because that
+    /// does not describe the scripts of the requested version.
+    /// </summary>
+    /// <param name="packument">The packument: the registry document that describes all versions of a package.</param>
+    /// <param name="version">The package version to look up.</param>
+    /// <returns>The metadata of the version, or <c>null</c> when the registry does not list it.</returns>
+    private static JsonElement? FindExactVersionMetadata(JsonElement packument, string version)
+    {
+        if (packument.TryGetProperty("versions", out JsonElement versions) &&
+            versions.ValueKind == JsonValueKind.Object &&
+            versions.TryGetProperty(version, out JsonElement versionMetadata) &&
+            versionMetadata.ValueKind == JsonValueKind.Object)
+        {
+            return versionMetadata;
+        }
+
+        return null;
     }
 
     /// <summary>

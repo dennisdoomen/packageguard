@@ -152,6 +152,145 @@ public class PolicyDecisionSpecs
     }
 
     [TestMethod]
+    public void Allows_the_exact_artifact_of_an_exception_to_run_install_scripts()
+    {
+        // Arrange
+        var denyList = new DenyList { DenyInstallScripts = true };
+        var exception = new InstallScriptException("with-scripts", "1.2.3", "sha512-reviewed", null);
+        PackageInfo package = CreatePackage("with-scripts", "1.2.3");
+        package.HasInstallScripts = true;
+        package.IntegrityHash = "sha512-reviewed";
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package, exception);
+
+        // Assert
+        decision.IsMatch.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public void Denies_a_package_with_an_exception_for_a_different_artifact()
+    {
+        // Arrange
+        var denyList = new DenyList { DenyInstallScripts = true };
+        var exception = new InstallScriptException("with-scripts", "1.2.3", "sha512-reviewed", null);
+        PackageInfo package = CreatePackage("with-scripts", "1.2.3");
+        package.HasInstallScripts = true;
+        package.IntegrityHash = "sha512-different";
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package, exception);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void Denies_a_package_with_an_exception_for_a_different_version()
+    {
+        // Arrange
+        var denyList = new DenyList { DenyInstallScripts = true };
+        var exception = new InstallScriptException("with-scripts", "1.2.3", "sha512-reviewed", null);
+        PackageInfo package = CreatePackage("with-scripts", "1.2.4");
+        package.HasInstallScripts = true;
+        package.IntegrityHash = "sha512-reviewed";
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package, exception);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void Does_not_match_a_resolved_exception_against_a_synthesized_url()
+    {
+        // Arrange
+        const string url = "https://registry.npmjs.org/with-scripts/-/with-scripts-1.2.3.tgz";
+        var denyList = new DenyList { DenyInstallScripts = true };
+        var exception = new InstallScriptException("with-scripts", "1.2.3", null, url);
+        PackageInfo package = CreatePackage("with-scripts", "1.2.3");
+        package.HasInstallScripts = true;
+        package.SourceUrl = url;
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package, exception);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue("a synthesized source URL is not artifact evidence");
+    }
+
+    [TestMethod]
+    public void Matches_a_resolved_exception_against_the_artifact_url_from_the_lockfile()
+    {
+        // Arrange
+        const string url = "https://registry.npmjs.org/with-scripts/-/with-scripts-1.2.3.tgz";
+        var denyList = new DenyList { DenyInstallScripts = true };
+        var exception = new InstallScriptException("with-scripts", "1.2.3", null, url);
+        PackageInfo package = CreatePackage("with-scripts", "1.2.3");
+        package.HasInstallScripts = true;
+        package.ArtifactUrl = url;
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package, exception);
+
+        // Assert
+        decision.IsMatch.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public void Does_not_apply_an_artifact_exception_to_a_package_with_conflicting_artifacts()
+    {
+        // Arrange
+        var denyList = new DenyList { DenyInstallScripts = true };
+        var exception = new InstallScriptException("with-scripts", "1.2.3", "sha512-reviewed", null);
+        PackageInfo package = CreatePackage("with-scripts", "1.2.3");
+        package.HasInstallScripts = true;
+        package.IntegrityHash = "sha512-reviewed";
+        package.HasConflictingArtifacts = true;
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package, exception);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void Does_not_deny_a_package_when_its_install_script_status_is_unknown()
+    {
+        // Arrange
+        var denyList = new DenyList { DenyInstallScripts = true };
+        PackageInfo package = CreatePackage();
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package);
+
+        // Assert
+        decision.IsMatch.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public void Install_scripts_are_reported_at_the_severity_of_the_deny_section()
+    {
+        // Arrange
+        var denyList = new DenyList
+        {
+            DenyInstallScripts = true,
+            Severity = PolicySeverity.Warning
+        };
+        PackageInfo package = CreatePackage("with-scripts", "1.2.3");
+        package.HasInstallScripts = true;
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateDeny(package);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue();
+        decision.Severity.Should().Be(PolicySeverity.Warning);
+    }
+
+    [TestMethod]
     public void EvaluateAllow_and_Allows_agree_on_the_outcome()
     {
         // Arrange

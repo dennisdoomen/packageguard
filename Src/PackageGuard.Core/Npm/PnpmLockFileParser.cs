@@ -80,7 +80,7 @@ internal class PnpmLockFileParser
                 }
 
                 // Extract resolved URL from resolution
-                string? resolvedUrl = packageData.Resolution?.Integrity != null
+                string? resolvedUrl = packageData.Resolution?.IntegrityHash != null
                     ? $"https://registry.npmjs.org/{packageName}/-/{packageName.Split('/').Last()}-{version}.tgz"
                     : null;
 
@@ -91,6 +91,9 @@ internal class PnpmLockFileParser
                     License = null, // Pnpm lock files typically don't include license info
                     Source = "npm",
                     SourceUrl = resolvedUrl ?? "https://registry.npmjs.org",
+                    IntegrityHash = packageData.Resolution?.IntegrityHash,
+                    ArtifactUrl = packageData.Resolution?.Tarball,
+                    HasInstallScripts = packageData.RequiresBuild,
                     DependencyDepth = 1
                 };
 
@@ -187,6 +190,11 @@ internal class PnpmLockFileParser
         /// Gets or sets the integrity and resolution information for the package.
         /// </summary>
         public PnpmResolution? Resolution { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether the package has install-time build steps.
+        /// </summary>
+        public bool? RequiresBuild { get; set; }
     }
 
     /// <summary>
@@ -198,6 +206,12 @@ internal class PnpmLockFileParser
         /// <summary>
         /// Gets or sets the integrity hash (e.g., <c>sha512-…</c>) that identifies the package tarball.
         /// </summary>
-        public string? Integrity { get; set; }
+        [YamlMember(Alias = "integrity", ApplyNamingConventions = false)]
+        public string? IntegrityHash { get; set; }
+
+        /// <summary>
+        /// Gets or sets the tarball URL, which pnpm only records for artifacts outside the default registry layout.
+        /// </summary>
+        public string? Tarball { get; set; }
     }
 }

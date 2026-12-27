@@ -142,6 +142,18 @@ internal static class RiskReportViewModelBuilder
             yield return ("Package signature", package.IsPackageSigned.Value ? "Signed" : "Unsigned");
         }
 
+        if (package.HasInstallScripts is true)
+        {
+            string[] commands = package.InstallScripts
+                .Select(script => $"{script.Name}: {script.Command}")
+                .ToArray();
+
+            yield return new EvidenceEntry(
+                "Install scripts",
+                commands.Length == 0 ? "Detected; commands unavailable" : $"{commands.Length} detected",
+                commands);
+        }
+
         if (package.HasTrustedPackageSignature != null)
         {
             yield return ("Signature trust", package.HasTrustedPackageSignature.Value ? "Verified" : "Unverified");

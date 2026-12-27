@@ -208,8 +208,25 @@ public class PackageInfoCollection(ILogger logger, AnalyzerSettings? settings = 
             return package;
         }
 
+        DiscardScriptEvidenceOfOtherArtifact(existingPackage, package);
         MergePackageState(existingPackage, package);
         return existingPackage;
+    }
+
+    /// <summary>
+    /// Drops the script evidence a cache entry holds for a different artifact than the one the lockfile now names,
+    /// so that evidence is never reused for an artifact it was not collected from.
+    /// </summary>
+    private static void DiscardScriptEvidenceOfOtherArtifact(PackageInfo cached, PackageInfo current)
+    {
+        if (cached.Projects.Length == 0 &&
+            cached.IntegrityHash is not null && current.IntegrityHash is not null &&
+            !string.Equals(cached.IntegrityHash, current.IntegrityHash, StringComparison.Ordinal))
+        {
+            cached.IntegrityHash = null;
+            cached.HasInstallScripts = null;
+            cached.InstallScripts = [];
+        }
     }
 
     /// <summary>
@@ -306,6 +323,33 @@ public class PackageInfoCollection(ILogger logger, AnalyzerSettings? settings = 
 
         MergeLicense(target, source);
         MergeVersionMetadata(target, source);
+        MergeArtifactIdentity(target, source);
+        target.HasInstallScripts = source.HasInstallScripts is true
+            ? true
+            : target.HasInstallScripts ?? source.HasInstallScripts;
+        if (target.InstallScripts.Length == 0)
+        {
+            target.InstallScripts = source.InstallScripts;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the artifact identity of <paramref name="target"/>, and flags a conflict when <paramref name="source"/>
+    /// names a different artifact for the same package version.
+    /// </summary>
+    private static void MergeArtifactIdentity(PackageInfo target, PackageInfo source)
+    {
+        if (target.IntegrityHash is not null && source.IntegrityHash is not null &&
+            !string.Equals(target.IntegrityHash, source.IntegrityHash, StringComparison.Ordinal) ||
+            target.ArtifactUrl is not null && source.ArtifactUrl is not null &&
+            !string.Equals(target.ArtifactUrl, source.ArtifactUrl, StringComparison.Ordinal))
+        {
+            target.HasConflictingArtifacts = true;
+        }
+
+        target.HasConflictingArtifacts |= source.HasConflictingArtifacts;
+        target.IntegrityHash ??= source.IntegrityHash;
+        target.ArtifactUrl ??= source.ArtifactUrl;
     }
 
     /// <summary>

@@ -314,6 +314,60 @@ public class ProjectAnalyzerSpecs
     }
 
     [TestMethod]
+    public async Task Only_denies_install_scripts_of_packages_without_an_exception()
+    {
+        // Arrange
+        string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "package.json"), "{}");
+            await File.WriteAllTextAsync(Path.Combine(directory, "package-lock.json"),
+                """
+                {
+                    "lockfileVersion": 3,
+                    "packages": {
+                        "node_modules/packageguard-reviewed-addon": {
+                            "version": "1.0.0",
+                            "resolved": "https://registry.npmjs.org/packageguard-reviewed-addon/-/packageguard-reviewed-addon-1.0.0.tgz",
+                            "integrity": "sha512-reviewed",
+                            "hasInstallScript": true
+                        },
+                        "node_modules/packageguard-unknown-addon": {
+                            "version": "1.0.0",
+                            "resolved": "https://registry.npmjs.org/packageguard-unknown-addon/-/packageguard-unknown-addon-1.0.0.tgz",
+                            "integrity": "sha512-unknown",
+                            "hasInstallScript": true
+                        }
+                    }
+                }
+                """);
+
+            var logger = ConsoleTestLogger.Create("Test");
+            var settings = new AnalyzerSettings();
+            var packages = new PackageInfoCollection(logger, settings);
+            var policy = new ProjectPolicy
+            {
+                DenyList = new DenyList { DenyInstallScripts = true },
+                InstallScriptExceptions = { new InstallScriptException("packageguard-reviewed-addon", "1.0.0", "sha512-reviewed", null) }
+            };
+
+            var strategy = new NpmProjectAnalysisStrategy(_ => policy, logger);
+
+            // Act
+            PolicyViolation[] violations = await strategy.ExecuteAnalysis(directory, settings, packages);
+
+            // Assert
+            violations.Should().ContainSingle().Which.PackageId.Should().Be("packageguard-unknown-addon");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task Can_analyze_yarn_projects_without_lock_file()
     {
         // Arrange

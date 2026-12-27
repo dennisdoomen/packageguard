@@ -1,7 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using JetBrains.Annotations;
 using MemoryPack;
 using NuGet.Versioning;
 using PackageGuard.Core.Common;
+using PackageGuard.Core.Npm;
 using PackageGuard.Core.Risk;
 using PackageGuard.Core.Risk.Enrichment;
 
@@ -76,6 +78,28 @@ public partial class PackageInfo
     /// Gets or sets the URL of the package source that was used to fetch the metadata.
     /// </summary>
     public string SourceUrl { get; set; } = "";
+
+    /// <summary>
+    /// Gets or sets the download URL that the lockfile recorded for this npm package, or <c>null</c> if it has none.
+    /// </summary>
+    /// <remarks>
+    /// Only npm packages have this value: npm and Yarn v1 normally record the URL, pnpm only for a non-default location,
+    /// and Yarn v2 never. Unlike <see cref="SourceUrl"/>, it is never constructed by PackageGuard, so an install-script
+    /// exception can rely on it to identify the exact package file.
+    /// </remarks>
+    [MemoryPackIgnore]
+    internal string? ArtifactUrl { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether this npm package refers to more than one package file for the same version.
+    /// </summary>
+    /// <remarks>
+    /// This happens when lockfile entries for the same name and version have a different <see cref="ArtifactUrl"/> or
+    /// <see cref="IntegrityHash"/>. It is then unclear which file gets installed, so an install-script exception, which
+    /// allows one specific file, does not apply to this package.
+    /// </remarks>
+    [MemoryPackIgnore]
+    internal bool HasConflictingArtifacts { get; set; }
 
     /// <summary>
     /// Gets or sets the repository URL used to enrich package metadata and risk information.
@@ -891,4 +915,41 @@ public partial class PackageInfo
         HasSigningRiskData = false;
         HasValidatedLicenseUrl = false;
     }
+
+    /// <summary>
+    /// Gets or sets whether this npm package runs scripts during installation, or <c>null</c> if that is unknown.
+    /// </summary>
+    /// <remarks>
+    /// A value of <c>false</c> means that the scripts were checked and none were found. The value is <c>null</c> when the
+    /// lockfile does not say so and the registry lookup failed or did not list this version, and for packages from other
+    /// ecosystems. The two differ, because an unknown status must not be reported as a package without scripts.
+    /// It is persisted together with <see cref="InstallScripts"/> and <see cref="IntegrityHash"/>, so confirmed script
+    /// evidence survives a failed registry lookup on a later run.
+    /// The persisted members stay at the end of the type, because MemoryPack identifies members by position.
+    /// </remarks>
+    [MemoryPackInclude]
+    internal bool? HasInstallScripts { get; set; }
+
+    /// <summary>
+    /// Gets or sets the hash that the lockfile recorded for this npm package, or <c>null</c> if it has none.
+    /// </summary>
+    /// <remarks>
+    /// It identifies the exact package file, so the persisted script evidence only applies to the file with this hash.
+    /// </remarks>
+    [MemoryPackInclude]
+    internal string? IntegrityHash { get; set; }
+
+    /// <summary>
+    /// Gets or sets the lifecycle scripts declared by the exact package version.
+    /// </summary>
+    /// <remarks>
+    /// A cache file from before this member existed has no value for it, so MemoryPack then assigns <c>null</c>.
+    /// </remarks>
+    [AllowNull]
+    [MemoryPackInclude]
+    internal NpmInstallScript[] InstallScripts
+    {
+        get;
+        set => field = value ?? [];
+    } = [];
 }
