@@ -1,5 +1,7 @@
+using PackageGuard.Core.Common;
 using PackageGuard.Core.Policy;
 using JetBrains.Annotations;
+using Microsoft.Extensions.Configuration;
 
 namespace PackageGuard;
 
@@ -39,6 +41,12 @@ public class PolicySettings
 
     [UsedImplicitly]
     public VulnerabilityExceptionItem[] VulnerabilityExceptions { get; set; } = [];
+
+    /// <summary>
+    /// Gets or initializes the exact npm packages that <see cref="DenyPolicyItem.DenyInstallScripts"/> does not deny.
+    /// </summary>
+    [UsedImplicitly]
+    public InstallScriptExceptionItem[] InstallScriptExceptions { get; init; } = [];
 
     [UsedImplicitly]
     public string[] IgnoredFeeds { get; set; } = [];
@@ -103,6 +111,12 @@ public class PolicySettings
 
         [UsedImplicitly]
         public bool DenyWithoutRepository { get; set; }
+
+        /// <summary>
+        /// Gets or initializes whether packages that run npm install lifecycle scripts are denied.
+        /// </summary>
+        [UsedImplicitly]
+        public bool? DenyInstallScripts { get; init; }
 
         [UsedImplicitly]
         public Dictionary<string, int> MinPackageAgeDays { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -219,5 +233,63 @@ public class PolicySettings
 
         [UsedImplicitly]
         public DateOnly? ExpiresOn { get; set; }
+    }
+
+    /// <summary>
+    /// Describes an exact npm package artifact that is allowed to run install scripts.
+    /// </summary>
+    public class InstallScriptExceptionItem
+    {
+        /// <summary>
+        /// Gets or initializes the package name.
+        /// </summary>
+        [UsedImplicitly]
+        public string? Package { get; init; }
+
+        /// <summary>
+        /// Gets or initializes the exact package version.
+        /// </summary>
+        [UsedImplicitly]
+        public string? Version { get; init; }
+
+        /// <summary>
+        /// Gets or initializes the exact package integrity hash. Mutually exclusive with <see cref="Resolved"/>.
+        /// </summary>
+        [UsedImplicitly]
+        [ConfigurationKeyName("integrity")]
+        public string? IntegrityHash { get; init; }
+
+        /// <summary>
+        /// Gets or initializes the exact resolved artifact URL. Mutually exclusive with <see cref="IntegrityHash"/>.
+        /// </summary>
+        [UsedImplicitly]
+        public string? Resolved { get; init; }
+
+        /// <summary>
+        /// Converts this item to the policy exception it describes.
+        /// </summary>
+        /// <exception cref="InvalidConfigurationException">
+        /// The package or version is missing, or the item does not have exactly one artifact identity.
+        /// </exception>
+        internal InstallScriptException ToInstallScriptException()
+        {
+            if (Package.IsNullOrWhiteSpace())
+            {
+                throw new InvalidConfigurationException("Every installScriptExceptions entry needs a package");
+            }
+
+            if (Version.IsNullOrWhiteSpace())
+            {
+                throw new InvalidConfigurationException("Every installScriptExceptions entry needs an exact version");
+            }
+
+            if (IntegrityHash.IsNullOrWhiteSpace() == Resolved.IsNullOrWhiteSpace())
+            {
+                throw new InvalidConfigurationException(
+                    "Every installScriptExceptions entry needs exactly one of integrity or resolved");
+            }
+
+            return new InstallScriptException(Package, Version, IntegrityHash, Resolved);
+        }
     }
 }

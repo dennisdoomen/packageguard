@@ -171,4 +171,80 @@ public class YarnLockFileParserSpecs
         // License should be fetched from NPM registry
         expressPackage.License.Should().NotBeNullOrEmpty();
     }
+
+    [TestMethod]
+    public async Task Collects_install_scripts_and_artifact_integrity_from_yarn_v1()
+    {
+        // Arrange
+        string lockFilePath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(lockFilePath,
+            """
+            # yarn lockfile v1
+            yarn-with-scripts@1.2.3:
+              version "1.2.3"
+              resolved "https://registry.npmjs.org/yarn-with-scripts/-/yarn-with-scripts-1.2.3.tgz"
+              integrity sha512-locked-artifact
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
+            """{"versions":{"1.2.3":{"scripts":{"preinstall":"node prepare.js"}}}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(lockFilePath, packages);
+
+            // Assert
+            PackageInfo package = packages.Should().ContainSingle().Subject;
+            package.HasInstallScripts.Should().BeTrue();
+            package.IntegrityHash.Should().Be("sha512-locked-artifact");
+            package.ArtifactUrl.Should().Be("https://registry.npmjs.org/yarn-with-scripts/-/yarn-with-scripts-1.2.3.tgz");
+            package.InstallScripts.Should().ContainSingle()
+                .Which.Should().Be(new NpmInstallScript("preinstall", "node prepare.js"));
+        }
+        finally
+        {
+            File.Delete(lockFilePath);
+        }
+    }
+
+    [TestMethod]
+    public async Task A_yarn_v2_package_has_no_artifact_url()
+    {
+        // Arrange
+        string lockFilePath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(lockFilePath,
+            """
+            __metadata:
+              version: 6
+
+            "yarn-two-package@npm:^1.2.3":
+              version: 1.2.3
+              resolution: "yarn-two-package@npm:1.2.3"
+              checksum: locked-checksum
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("""{"versions":{"1.2.3":{}}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(lockFilePath, packages);
+
+            // Assert
+            PackageInfo package = packages.Should().ContainSingle().Subject;
+            package.ArtifactUrl.Should().BeNull("Yarn v2 does not record where the artifact comes from");
+            package.IntegrityHash.Should().Be("locked-checksum");
+        }
+        finally
+        {
+            File.Delete(lockFilePath);
+        }
+    }
 }

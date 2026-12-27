@@ -79,7 +79,9 @@ internal class YarnLockFileParser
                     Version = packageData.Version,
                     License = null, // Yarn lock files typically don't include license info
                     Source = "npm",
-                    SourceUrl = packageData.Resolved ?? "https://registry.npmjs.org",
+                    SourceUrl = packageData.SourceUrl ?? "https://registry.npmjs.org",
+                    IntegrityHash = packageData.IntegrityHash,
+                    ArtifactUrl = packageData.ArtifactUrl,
                     DependencyDepth = 1
                 };
 
@@ -172,7 +174,10 @@ internal class YarnLockFileParser
                     packages[packageName] = new YarnPackageData
                     {
                         Version = version,
-                        Resolved = resolvedUrl
+                        SourceUrl = resolvedUrl,
+                        IntegrityHash = packageData.TryGetValue("checksum", out object? checksum)
+                            ? checksum.ToString()
+                            : null
                     };
                 }
             }
@@ -228,7 +233,9 @@ internal class YarnLockFileParser
         var lines = content.Split('\n');
 
         string? currentPackageName = null;
-        YarnPackageData? currentPackageData = null;
+        string currentVersion = "";
+        string? currentResolved = null;
+        string? currentIntegrityHash = null;
         int currentIndent = 0;
 
         for (int i = 0; i < lines.Length; i++)
@@ -248,9 +255,15 @@ internal class YarnLockFileParser
             if (indent == 0 && (line.StartsWith("\"") || line.StartsWith("'") || !line.StartsWith(" ")))
             {
                 // Save previous package if exists
-                if (currentPackageName != null && currentPackageData != null)
+                if (currentPackageName != null)
                 {
-                    packages[currentPackageName] = currentPackageData;
+                    packages[currentPackageName] = new YarnPackageData
+                    {
+                        Version = currentVersion,
+                        SourceUrl = currentResolved,
+                        ArtifactUrl = currentResolved,
+                        IntegrityHash = currentIntegrityHash
+                    };
                 }
 
                 // Parse package name from declaration like: "@babel/core@^7.0.0", @babel/core@^7.0.0:
@@ -276,29 +289,41 @@ internal class YarnLockFileParser
                 }
 
                 currentPackageName = packageName;
-                currentPackageData = new YarnPackageData();
+                currentVersion = "";
+                currentResolved = null;
+                currentIntegrityHash = null;
                 currentIndent = indent;
             }
-            else if (currentPackageData != null && indent > currentIndent)
+            else if (currentPackageName != null && indent > currentIndent)
             {
                 // Property of current package
                 string trimmedLine = line.Trim();
 
                 if (trimmedLine.StartsWith("version "))
                 {
-                    currentPackageData.Version = ExtractValue(trimmedLine, "version");
+                    currentVersion = ExtractValue(trimmedLine, "version");
                 }
                 else if (trimmedLine.StartsWith("resolved "))
                 {
-                    currentPackageData.Resolved = ExtractValue(trimmedLine, "resolved");
+                    currentResolved = ExtractValue(trimmedLine, "resolved");
+                }
+                else if (trimmedLine.StartsWith("integrity "))
+                {
+                    currentIntegrityHash = ExtractValue(trimmedLine, "integrity");
                 }
             }
         }
 
         // Save last package
-        if (currentPackageName != null && currentPackageData != null)
+        if (currentPackageName != null)
         {
-            packages[currentPackageName] = currentPackageData;
+            packages[currentPackageName] = new YarnPackageData
+            {
+                Version = currentVersion,
+                SourceUrl = currentResolved,
+                ArtifactUrl = currentResolved,
+                IntegrityHash = currentIntegrityHash
+            };
         }
 
         return packages;
@@ -326,11 +351,22 @@ internal class YarnLockFileParser
         /// <summary>
         /// Gets or sets the resolved version of the package.
         /// </summary>
-        public string Version { get; set; } = "";
+        public string Version { get; init; } = "";
 
         /// <summary>
-        /// Gets or sets the resolved tarball URL for the package, if present in the lock file.
+        /// Gets the URL that identifies the registry of the package. Yarn v2 does not record a URL, so for that format
+        /// it is constructed from the package name and version.
         /// </summary>
-        public string? Resolved { get; set; }
+        public string? SourceUrl { get; init; }
+
+        /// <summary>
+        /// Gets the tarball URL exactly as the lockfile recorded it, or <c>null</c> when the lockfile does not have one.
+        /// </summary>
+        public string? ArtifactUrl { get; init; }
+
+        /// <summary>
+        /// Gets the hash that Yarn recorded to verify the contents of the package artifact.
+        /// </summary>
+        public string? IntegrityHash { get; init; }
     }
 }

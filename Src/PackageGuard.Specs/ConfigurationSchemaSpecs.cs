@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Json.Schema;
+using Microsoft.Extensions.Configuration;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PackageGuard.Core.Scaffolding;
 
@@ -102,6 +103,10 @@ public class ConfigurationSchemaSpecs
     [DataRow("""{ "settings": { "deny": { "maxOveralRisk": 60 } } }""", DisplayName = "Misspelled property")]
     [DataRow("""{ "settings": { "deny": { "maxOverallRisk": 101 } } }""", DisplayName = "Risk score above 100")]
     [DataRow("""{ "settings": { "deny": { "maxSecurityRisk": -1 } } }""", DisplayName = "Negative risk score")]
+    [DataRow("""{ "settings": { "installScriptExceptions": [ { "package": "x", "version": "1.0.0" } ] } }""",
+        DisplayName = "Install script exception without artifact identity")]
+    [DataRow("""{ "settings": { "installScriptExceptions": [ { "package": "x", "version": "1.0.0", "integrity": "sha512-x", "resolved": "https://example.com/x.tgz" } ] } }""",
+        DisplayName = "Install script exception with two artifact identities")]
     [DataRow("""{ "settings": { "riskExceptions": [ { "package": "x", "expiresOn": "next year" } ] } }""",
         DisplayName = "Invalid date")]
     [DataRow("""{ "settings": { "vulnerabilityExceptions": [ { "vulnerability": "CVE-2024-0001" } ] } }""",
@@ -159,7 +164,9 @@ public class ConfigurationSchemaSpecs
         JsonObject schemaProperties = schema["properties"]!.AsObject();
         Dictionary<string, PropertyInfo> typeProperties = type
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .ToDictionary(property => JsonNamingPolicy.CamelCase.ConvertName(property.Name));
+            .ToDictionary(property =>
+                property.GetCustomAttribute<ConfigurationKeyNameAttribute>()?.Name ??
+                JsonNamingPolicy.CamelCase.ConvertName(property.Name));
 
         foreach (string missing in typeProperties.Keys.Except(schemaProperties.Select(property => property.Key)))
         {

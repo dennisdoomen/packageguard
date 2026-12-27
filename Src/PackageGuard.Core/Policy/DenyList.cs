@@ -24,6 +24,15 @@ public class DenyList : PackagePolicy
         "Upgrade to a version without these vulnerabilities, or add them to the vulnerabilityExceptions section of your config";
 
     /// <summary>
+    /// Gets or sets whether to deny npm packages that run install lifecycle scripts. A null value means the setting
+    /// is not defined in this configuration and should inherit from the parent configuration.
+    /// </summary>
+    internal bool? DenyInstallScripts { get; set; }
+
+    /// <inheritdoc/>
+    internal override bool HasPolicies => base.HasPolicies || DenyInstallScripts is true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether to deny all prerelease packages regardless of package name.
     /// </summary>
     public bool Prerelease { get; set; }
@@ -97,7 +106,9 @@ public class DenyList : PackagePolicy
     /// <summary>
     /// Evaluates the given package against this deny list and explains which rule, if any, denied it.
     /// </summary>
-    internal PolicyDecision EvaluateDeny(PackageInfo package)
+    /// <param name="package">The package to evaluate.</param>
+    /// <param name="installScriptExceptions">The npm packages that <see cref="DenyInstallScripts"/> does not deny.</param>
+    internal PolicyDecision EvaluateDeny(PackageInfo package, params IEnumerable<InstallScriptException> installScriptExceptions)
     {
         // Check if prerelease packages are denied
         if (Prerelease && NuGetVersion.Parse(package.Version).IsPrerelease)
@@ -141,6 +152,19 @@ public class DenyList : PackagePolicy
                                  $"section of {DescribeConfigurationFile(selector.SourceFile)}"
                 };
             }
+        }
+
+        if (DenyInstallScripts is true && package.HasInstallScripts is true &&
+            !installScriptExceptions.Any(exception => exception.Matches(package)))
+        {
+            return new PolicyDecision
+            {
+                IsMatch = true,
+                Severity = Severity ?? PolicySeverity.Error,
+                Reason = "runs npm install lifecycle scripts",
+                Resolution = "Use a package without install scripts, or add this exact version to the " +
+                             "installScriptExceptions section of your config"
+            };
         }
 
         return new PolicyDecision

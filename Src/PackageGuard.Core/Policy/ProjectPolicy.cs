@@ -51,6 +51,11 @@ public class ProjectPolicy
     public List<VulnerabilityException> VulnerabilityExceptions { get; } = new();
 
     /// <summary>
+    /// The exact npm packages that may run install scripts, even if <see cref="DenyList"/> denies such packages.
+    /// </summary>
+    internal List<InstallScriptException> InstallScriptExceptions { get; } = [];
+
+    /// <summary>
     /// One or more NuGet or NPM feeds that should be completely ignored during the analysis.
     /// </summary>
     /// <value>

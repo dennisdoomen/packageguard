@@ -32,7 +32,7 @@ internal static class StringExtensions
     /// <summary>
     /// Determines whether the specified text is <see langword="null"/>, empty, or consists only of white-space characters.
     /// </summary>
-    public static bool IsNullOrWhiteSpace(this string? text)
+    public static bool IsNullOrWhiteSpace([NotNullWhen(false)] this string? text)
     {
         return string.IsNullOrWhiteSpace(text);
     }

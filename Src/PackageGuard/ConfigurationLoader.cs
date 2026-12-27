@@ -156,6 +156,12 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
         target.DenyList.DenyUnsigned = source.DenyList.DenyUnsigned;
         target.DenyList.DenyDeprecated = source.DenyList.DenyDeprecated;
         target.DenyList.DenyWithoutRepository = source.DenyList.DenyWithoutRepository;
+
+        if (source.DenyList.DenyInstallScripts is { } denyInstallScripts)
+        {
+            target.DenyList.DenyInstallScripts = denyInstallScripts;
+        }
+
         foreach ((string ecosystem, int minAgeDays) in source.DenyList.MinPackageAgeDays)
         {
             target.DenyList.MinPackageAgeDays[ecosystem] = minAgeDays;
@@ -166,6 +172,7 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
 
         target.RiskExceptions.AddRange(source.RiskExceptions);
         target.VulnerabilityExceptions.AddRange(source.VulnerabilityExceptions);
+        target.InstallScriptExceptions.AddRange(source.InstallScriptExceptions);
 
         target.IgnoredFeeds = [..target.IgnoredFeeds, ..source.IgnoredFeeds];
     }
@@ -340,6 +347,8 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
         policy.DenyList.DenyUnsigned = settings.Deny.DenyUnsigned;
         policy.DenyList.DenyDeprecated = settings.Deny.DenyDeprecated;
         policy.DenyList.DenyWithoutRepository = settings.Deny.DenyWithoutRepository;
+        policy.DenyList.DenyInstallScripts = settings.Deny.DenyInstallScripts;
+
         foreach ((string ecosystem, int minAgeDays) in settings.Deny.MinPackageAgeDays)
         {
             policy.DenyList.MinPackageAgeDays[ecosystem] = minAgeDays;
@@ -394,6 +403,9 @@ public class ConfigurationLoader(ILogger logger, string? scanRoot = null)
                 ReviewOn = exception.ReviewOn
             });
         }
+
+        policy.InstallScriptExceptions.AddRange(
+            settings.InstallScriptExceptions.Select(item => item.ToInstallScriptException()));
 
         policy.IgnoredFeeds = settings.IgnoredFeeds;
 

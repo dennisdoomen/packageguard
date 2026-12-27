@@ -205,6 +205,109 @@ public class ConfigurationLoaderSpecs
     }
 
     [TestMethod]
+    public void Can_parse_exact_install_script_exceptions()
+    {
+        // Arrange
+        ChainablePath path = tempDir / "install-scripts.json";
+        File.WriteAllText(path,
+            """
+            {
+                "settings": {
+                    "deny": {
+                        "denyInstallScripts": true
+                    },
+                    "installScriptExceptions": [
+                        {
+                            "package": "native-addon",
+                            "version": "1.2.3",
+                            "integrity": "sha512-reviewed"
+                        }
+                    ]
+                }
+            }
+            """);
+
+        // Act
+        ProjectPolicy policy = configurationLoader.GetConfigurationFromConfigPath(path);
+
+        // Assert
+        policy.DenyList.DenyInstallScripts.Should().BeTrue();
+        InstallScriptException exception = policy.InstallScriptExceptions.Should().ContainSingle().Subject;
+        exception.Package.Should().Be("native-addon");
+        exception.Version.Should().Be("1.2.3");
+        exception.IntegrityHash.Should().Be("sha512-reviewed");
+    }
+
+    [TestMethod]
+    public void Rejects_an_install_script_exception_without_one_artifact_identity()
+    {
+        // Arrange
+        ChainablePath path = tempDir / "invalid-install-scripts.json";
+        File.WriteAllText(path,
+            """
+            {
+                "settings": {
+                    "installScriptExceptions": [
+                        {
+                            "package": "native-addon",
+                            "version": "1.2.3"
+                        }
+                    ]
+                }
+            }
+            """);
+
+        // Act
+        Action loadConfiguration = () => configurationLoader.GetConfigurationFromConfigPath(path);
+
+        // Assert
+        loadConfiguration.Should().Throw<InvalidConfigurationException>()
+            .WithMessage("*exactly one of integrity or resolved*");
+    }
+
+    [TestMethod]
+    public void An_install_script_exception_requires_a_package()
+    {
+        // Arrange
+        ChainablePath path = tempDir / "install-script-without-package.json";
+        File.WriteAllText(path,
+            """
+            {
+                "settings": {
+                    "installScriptExceptions": [{ "version": "1.2.3", "integrity": "sha512-reviewed" }]
+                }
+            }
+            """);
+
+        // Act
+        Action loadConfiguration = () => configurationLoader.GetConfigurationFromConfigPath(path);
+
+        // Assert
+        loadConfiguration.Should().Throw<InvalidConfigurationException>().WithMessage("*needs a package*");
+    }
+
+    [TestMethod]
+    public void An_install_script_exception_requires_an_exact_version()
+    {
+        // Arrange
+        ChainablePath path = tempDir / "install-script-without-version.json";
+        File.WriteAllText(path,
+            """
+            {
+                "settings": {
+                    "installScriptExceptions": [{ "package": "native-addon", "integrity": "sha512-reviewed" }]
+                }
+            }
+            """);
+
+        // Act
+        Action loadConfiguration = () => configurationLoader.GetConfigurationFromConfigPath(path);
+
+        // Assert
+        loadConfiguration.Should().Throw<InvalidConfigurationException>().WithMessage("*needs an exact version*");
+    }
+
+    [TestMethod]
     public void Allows_prerelease_packages_by_default()
     {
         // Arrange
@@ -911,6 +1014,120 @@ public class ConfigurationLoaderSpecs
 
         // Assert
         policy.DenyList.MaxOverallRisk.Should().Be(60, "the project config didn't set this, so the solution-level threshold should still apply");
+    }
+
+    [TestMethod]
+    public void Project_level_config_without_denying_install_scripts_keeps_the_solution_level_setting()
+    {
+        // Arrange
+        var solutionDir = tempDir / "MySolution";
+        solutionDir.CreateDirectoryRecursively();
+        File.WriteAllText(solutionDir / "MySolution.sln", "# Solution file");
+        File.WriteAllText(solutionDir / "packageguard.config.json",
+            """
+            {
+                "settings": {
+                    "deny": {
+                        "denyInstallScripts": true
+                    }
+                }
+            }
+            """);
+
+        var projectDir = solutionDir / "MyProject";
+        projectDir.CreateDirectoryRecursively();
+        File.WriteAllText(projectDir / "packageguard.config.json",
+            """
+            {
+                "settings": {
+                    "deny": {
+                        "packages": ["Bogus/1.0.0"]
+                    }
+                }
+            }
+            """);
+
+        // Act
+        ProjectPolicy policy = configurationLoader.GetEffectiveConfigurationForProject(projectDir);
+
+        // Assert
+        policy.DenyList.DenyInstallScripts.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void Install_script_exceptions_from_the_solution_and_project_are_combined()
+    {
+        // Arrange
+        var solutionDir = tempDir / "MySolution";
+        solutionDir.CreateDirectoryRecursively();
+        File.WriteAllText(solutionDir / "MySolution.sln", "# Solution file");
+        File.WriteAllText(solutionDir / "packageguard.config.json",
+            """
+            {
+                "settings": {
+                    "installScriptExceptions": [{ "package": "solution-addon", "version": "1.0.0", "integrity": "sha512-solution" }]
+                }
+            }
+            """);
+
+        var projectDir = solutionDir / "MyProject";
+        projectDir.CreateDirectoryRecursively();
+        File.WriteAllText(projectDir / "packageguard.config.json",
+            """
+            {
+                "settings": {
+                    "deny": {
+                        "denyInstallScripts": true
+                    },
+                    "installScriptExceptions": [{ "package": "project-addon", "version": "2.0.0", "integrity": "sha512-project" }]
+                }
+            }
+            """);
+
+        // Act
+        ProjectPolicy policy = configurationLoader.GetEffectiveConfigurationForProject(projectDir);
+
+        // Assert
+        policy.InstallScriptExceptions.Select(exception => exception.Package)
+            .Should().BeEquivalentTo("solution-addon", "project-addon");
+    }
+
+    [TestMethod]
+    public void Project_level_config_can_disable_denying_install_scripts()
+    {
+        // Arrange
+        var solutionDir = tempDir / "MySolution";
+        solutionDir.CreateDirectoryRecursively();
+        File.WriteAllText(solutionDir / "MySolution.sln", "# Solution file");
+        File.WriteAllText(solutionDir / "packageguard.config.json",
+            """
+            {
+                "settings": {
+                    "deny": {
+                        "denyInstallScripts": true
+                    }
+                }
+            }
+            """);
+
+        var projectDir = solutionDir / "MyProject";
+        projectDir.CreateDirectoryRecursively();
+        File.WriteAllText(projectDir / "packageguard.config.json",
+            """
+            {
+                "settings": {
+                    "deny": {
+                        "denyInstallScripts": false
+                    }
+                }
+            }
+            """);
+
+        // Act
+        ProjectPolicy policy = configurationLoader.GetEffectiveConfigurationForProject(projectDir);
+
+        // Assert
+        policy.DenyList.DenyInstallScripts.Should().BeFalse();
     }
 
     [TestMethod]
