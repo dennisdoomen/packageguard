@@ -53,8 +53,8 @@ internal sealed partial class GitHubResponseCacheEntry
     public string? Fields { get; set; }
 
     /// <summary>
-    /// Indicates whether the entry was read or written during the current run. Entries left untouched are dropped
-    /// when the cache is persisted, so the file does not grow without bound.
+    /// Indicates whether the entry was read or written during the current run. Old entries that were
+    /// left untouched are dropped when the cache is persisted, so the file does not grow without bound.
     /// </summary>
     [MemoryPackIgnore]
     public bool IsUsed { get; set; }
