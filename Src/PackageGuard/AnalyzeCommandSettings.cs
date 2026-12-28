@@ -76,10 +76,32 @@ public class AnalyzeCommandSettings : CommandSettings
     [DefaultValue(false)]
     public bool RefreshRiskCache { get; set; }
 
-    [Description("Maximum age in hours for cached risk-related package data before --report-risk refreshes it.")]
+    [Description("Maximum age in hours for cached risk-related package data before --report-risk refreshes it. Defaults to 24, or to no limit for a pull request.")]
     [CommandOption("--risk-cache-max-age-hours|--riskcachemaxagehours")]
-    [DefaultValue(24)]
-    public int RiskCacheMaxAgeHours { get; set; } = 24;
+    public int? RiskCacheMaxAgeHours { get; set; }
+
+    [Description(
+        "Speeds up a pull request build. Skips the scan if no file changed that affects the packages or the policy. Otherwise, reuses cached risk data regardless of its age, so only packages that are not in the cache are looked up, and still checks the policy for every package. Implies --use-caching. Pull requests in GitHub Actions and Azure Pipelines are detected automatically. Run a full scan on the main branch regularly to keep the cached data up to date.")]
+    [CommandOption("--pr|--pull-request")]
+    [DefaultValue(false)]
+    public bool PullRequest { get; set; }
+
+    [Description("Always run a full scan, even if PackageGuard detects that it runs for a pull request.")]
+    [CommandOption("--no-pr|--no-pull-request")]
+    [DefaultValue(false)]
+    public bool NoPullRequest { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the CI system reports a pull request, while no option asks for or rules out the
+    /// faster scan.
+    /// </summary>
+    internal bool IsPullRequestDetected =>
+        !PullRequest && !NoPullRequest && !RefreshRiskCache && PullRequestChanges.FindBaseFromEnvironment() is not null;
+
+    [Description(
+        "The branch or commit that --pr compares with to find out what changed, for example origin/main. Defaults to the target branch that GitHub Actions or Azure Pipelines reports.")]
+    [CommandOption("--pr-base|--pull-request-base")]
+    public string? PullRequestBase { get; set; }
 
     [Description("Explicitly enable or disable scanning for .csproj, .sln or .slnx files")]
     [CommandOption("--nuget")]
@@ -126,8 +148,9 @@ public class AnalyzeCommandSettings : CommandSettings
     public string? SbomOutput { get; set; }
 
     /// <summary>
-    /// Validates that an explicit <see cref="ConfigPath"/> exists, and that <see cref="Sbom"/>, when specified, is a
-    /// supported format and is paired with <see cref="SbomOutput"/>.
+    /// Validates that an explicit <see cref="ConfigPath"/> exists, that <see cref="PullRequest"/> is not combined with an
+    /// option that contradicts it, and that <see cref="Sbom"/>, when specified, is a supported format and is paired
+    /// with <see cref="SbomOutput"/>.
     /// </summary>
     public override ValidationResult Validate()
     {
@@ -135,6 +158,16 @@ public class AnalyzeCommandSettings : CommandSettings
         if (!configPathResult.Successful)
         {
             return configPathResult;
+        }
+
+        if (PullRequest && NoPullRequest)
+        {
+            return ValidationResult.Error("--pr cannot be combined with --no-pr.");
+        }
+
+        if (PullRequest && RefreshRiskCache)
+        {
+            return ValidationResult.Error("--pr reuses cached risk data, so it cannot be combined with --refresh-risk-cache.");
         }
 
         if (string.IsNullOrWhiteSpace(Sbom))
@@ -210,14 +243,27 @@ public class AnalyzeCommandSettings : CommandSettings
             InteractiveRestore = Interactive,
             CacheFilePath = CacheFilePath,
             NpmPackageManager = NpmPackageManager,
-            UseCaching = UseCaching,
+            UseCaching = UseCaching || PullRequest,
             NpmExePath = NpmExePath,
             NpmProjectPath = NpmProjectPath,
             ScanNuGet = ScanNuGet,
             ReportRisk = ReportRisk,
             GitHubApiKey = GitHubApiKey,
             RefreshRiskCache = RefreshRiskCache,
-            RiskCacheMaxAge = TimeSpan.FromHours(Math.Max(0, RiskCacheMaxAgeHours))
+            RiskCacheMaxAge = GetRiskCacheMaxAge()
         };
+    }
+
+    /// <summary>
+    /// Returns the explicitly specified maximum age, or else no limit for a pull request and 24 hours for other scans.
+    /// </summary>
+    private TimeSpan GetRiskCacheMaxAge()
+    {
+        if (RiskCacheMaxAgeHours is null && (PullRequest || IsPullRequestDetected))
+        {
+            return TimeSpan.MaxValue;
+        }
+
+        return TimeSpan.FromHours(Math.Max(0, RiskCacheMaxAgeHours ?? 24));
     }
 }

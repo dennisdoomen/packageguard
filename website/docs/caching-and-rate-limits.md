@@ -52,6 +52,8 @@ To change that time, use `--risk-cache-max-age-hours`:
 packageguard . --report-risk --use-caching --risk-cache-max-age-hours 6
 ```
 
+The build of a [pull request](./ci-integration.md#pull-requests) reuses cached risk data regardless of its age, unless you use this option or `--no-pr`.
+
 To collect all risk data again now, but keep using the cache for later runs, use `--refresh-risk-cache`:
 
 ```bash

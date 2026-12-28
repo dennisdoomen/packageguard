@@ -1,8 +1,10 @@
 using System;
 using System.Threading;
 using FluentAssertions;
+using FluentAssertions.Extensions;
 using JetBrains.Annotations;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using PackageGuard.Core;
 using Spectre.Console;
 using Spectre.Console.Cli;
 
@@ -62,6 +64,104 @@ public class AnalyzeCommandSettingsSpecs
         settings.Should().NotBeNull();
         settings.ReportRisk.Should().BeTrue();
         settings.GetReportRiskPath().Should().Be(expectedPath);
+    }
+
+    [TestMethod]
+    [DataRow("--pr")]
+    [DataRow("--pull-request")]
+    [DoNotParallelize]
+    public void A_pull_request_scan_reuses_cached_data_regardless_of_its_age(string option)
+    {
+        // Arrange
+        var app = new CommandApp<CapturingCommand>();
+        app.Configure(configurator => configurator.PropagateExceptions());
+
+        // Act
+        app.Run([option]);
+
+        // Assert
+        CapturingCommand.LastSettings.ToCoreSettings().Should().BeEquivalentTo(new
+        {
+            UseCaching = true,
+            RiskCacheMaxAge = TimeSpan.MaxValue
+        });
+    }
+
+    [TestMethod]
+    [DataRow("--refresh-risk-cache")]
+    [DataRow("--no-pr")]
+    [DoNotParallelize]
+    public void An_option_that_contradicts_a_pull_request_scan_is_rejected(string option)
+    {
+        // Arrange
+        var app = new CommandApp<CapturingCommand>();
+        app.Configure(configurator => configurator.PropagateExceptions());
+
+        // Act
+        Action act = () => app.Run(["--pr", option]);
+
+        // Assert
+        act.Should().Throw<CommandRuntimeException>().WithMessage($"*{option}*");
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void A_pull_request_reported_by_the_ci_system_is_detected()
+    {
+        // Arrange
+        using var _ = new GitHubPullRequest();
+        var settings = new AnalyzeCommandSettings();
+
+        // Act
+        AnalyzerSettings coreSettings = settings.ToCoreSettings();
+
+        // Assert
+        coreSettings.RiskCacheMaxAge.Should().Be(TimeSpan.MaxValue);
+        coreSettings.UseCaching.Should().BeFalse("writing cache files is only done on request");
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void Detecting_a_pull_request_can_be_prevented()
+    {
+        // Arrange
+        using var _ = new GitHubPullRequest();
+        var settings = new AnalyzeCommandSettings { NoPullRequest = true };
+
+        // Act
+        AnalyzerSettings coreSettings = settings.ToCoreSettings();
+
+        // Assert
+        coreSettings.RiskCacheMaxAge.Should().Be(24.Hours());
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void Refreshing_the_risk_data_takes_precedence_over_a_detected_pull_request()
+    {
+        // Arrange
+        using var _ = new GitHubPullRequest();
+        var settings = new AnalyzeCommandSettings { RefreshRiskCache = true };
+
+        // Act
+        ValidationResult result = settings.Validate();
+
+        // Assert
+        result.Successful.Should().BeTrue();
+        settings.IsPullRequestDetected.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public void An_explicit_maximum_age_also_applies_to_a_pull_request()
+    {
+        // Arrange
+        var settings = new AnalyzeCommandSettings { PullRequest = true, RiskCacheMaxAgeHours = 6 };
+
+        // Act
+        AnalyzerSettings coreSettings = settings.ToCoreSettings();
+
+        // Assert
+        coreSettings.RiskCacheMaxAge.Should().Be(6.Hours());
     }
 
     [TestMethod]
@@ -180,5 +280,17 @@ public class AnalyzeCommandSettingsSpecs
         var settings = new AnalyzeCommandSettings();
 
         settings.Validate().Successful.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Makes the process look like a GitHub Actions build of a pull request until it is disposed.
+    /// </summary>
+    private sealed class GitHubPullRequest : IDisposable
+    {
+        private readonly string originalValue = Environment.GetEnvironmentVariable("GITHUB_BASE_REF");
+
+        public GitHubPullRequest() => Environment.SetEnvironmentVariable("GITHUB_BASE_REF", "main");
+
+        public void Dispose() => Environment.SetEnvironmentVariable("GITHUB_BASE_REF", originalValue);
     }
 }

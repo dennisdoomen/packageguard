@@ -143,6 +143,28 @@ public class RiskCacheFreshnessSpecs
     }
 
     [TestMethod]
+    public async Task Without_an_age_limit_even_very_old_risk_signals_are_reused()
+    {
+        // Arrange
+        string cachePath = CreateCachePath();
+        await WriteCacheAsync(cachePath, CreateEnrichedPackage(cachedAt: DateTimeOffset.UtcNow.AddYears(-1)));
+
+        var collection = new PackageInfoCollection(NullLogger.Instance, new AnalyzerSettings
+        {
+            ReportRisk = true,
+            RiskCacheMaxAge = TimeSpan.MaxValue
+        });
+
+        await collection.TryInitializeFromCache(cachePath);
+
+        // Act
+        PackageInfo package = collection.Find("Bogus", "2.0.0", [Source]);
+
+        // Assert
+        package.Should().BeEquivalentTo(new { HasOsvRiskData = true, HasGitHubRiskData = true });
+    }
+
+    [TestMethod]
     public async Task Keeps_reusing_the_cache_when_risk_reporting_is_off()
     {
         // Arrange
