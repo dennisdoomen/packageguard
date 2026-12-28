@@ -1,0 +1,67 @@
+name: Nightly PackageGuard scan
+
+# Pull request builds reuse cached risk data regardless of its age. This scan finds the vulnerabilities published since,
+# and gives those builds a recent cache to start from.
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  scan:
+    name: "Full scan"
+    # A cache saved on another operating system cannot be restored by the build workflow, which runs on Windows
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+
+    - name: Restore PackageGuard cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          .packageguard/cache.bin
+          .packageguard/github-responses.bin
+          .packageguard/github-repositories.bin
+        key: packageguard-cache-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: packageguard-cache-
+
+    - name: Run PackageGuard
+      run: ./build.ps1 RunPackageGuard --refresh-risk-cache
+      env:
+        GITHUB_API_KEY: ${{ secrets.GITHUB_TOKEN }}
+
+    # Saved even when the scan fails, because PackageGuard writes its cache before it reports violations
+    - name: Save PackageGuard cache
+      if: always()
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          .packageguard/cache.bin
+          .packageguard/github-responses.bin
+          .packageguard/github-repositories.bin
+        key: packageguard-cache-${{ github.run_id }}-${{ github.run_attempt }}
+
+    - name: Upload PackageGuard SARIF file
+      if: always()
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: Artifacts/PackageGuardReports
+        category: packageguard-risk
+
+    - name: Upload PackageGuard risk report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: packageguard-risk-report
+        path: |
+          Artifacts/PackageGuardReports/*.html
+          Artifacts/PackageGuardReports/*.sarif
+        if-no-files-found: warn
