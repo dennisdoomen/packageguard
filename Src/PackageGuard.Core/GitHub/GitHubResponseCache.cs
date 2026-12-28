@@ -33,6 +33,11 @@ internal sealed class GitHubResponseCache(ILogger logger)
     private static readonly TimeSpan NotFoundLifetime = TimeSpan.FromDays(7);
 
     /// <summary>
+    /// How long a response that no run asks for is kept.
+    /// </summary>
+    private static readonly TimeSpan UnusedLifetime = TimeSpan.FromDays(30);
+
+    /// <summary>
     /// Returns the cached entry for <paramref name="url"/>, or <see langword="null"/> when nothing is cached.
     /// </summary>
     public GitHubResponseCacheEntry? Find(string url)
@@ -157,14 +162,20 @@ internal sealed class GitHubResponseCache(ILogger logger)
     }
 
     /// <summary>
-    /// Persists every entry that was used during this run to <paramref name="cacheFilePath"/>.
+    /// Persists every entry that was used during this run or stored recently to <paramref name="cacheFilePath"/>.
     /// </summary>
+    /// <remarks>
+    /// A run in which every risk profile is still fresh asks GitHub for nothing. Keeping only what such a run used would
+    /// drop the entity tags that the next refresh needs to revalidate the responses.
+    /// </remarks>
     public async Task SaveAsync(string cacheFilePath)
     {
         GitHubResponseCacheEntry[] used;
         lock (entriesLock)
         {
-            used = entries.Values.Where(entry => entry.IsUsed).ToArray();
+            used = entries.Values
+                .Where(entry => entry.IsUsed || DateTimeOffset.UtcNow - entry.StoredAt <= UnusedLifetime)
+                .ToArray();
         }
 
         try
