@@ -100,6 +100,67 @@ public class RiskCacheFreshnessSpecs
     }
 
     [TestMethod]
+    public async Task An_expired_npm_package_loses_its_risk_signals()
+    {
+        // Arrange
+        string cachePath = CreateCachePath();
+        PackageInfo cachedPackage = CreateNpmPackage();
+        cachedPackage.CacheUpdatedAt = DateTimeOffset.UtcNow.AddDays(-3);
+        cachedPackage.HasOsvRiskData = true;
+        await WriteCacheAsync(cachePath, cachedPackage);
+
+        var collection = new PackageInfoCollection(NullLogger.Instance, CreateSettings());
+        await collection.TryInitializeFromCache(cachePath);
+
+        // Act
+        PackageInfo package = collection.Add(CreateNpmPackage());
+
+        // Assert
+        package.HasOsvRiskData.Should().BeFalse("new vulnerabilities may have been published since");
+    }
+
+    [TestMethod]
+    public async Task A_recently_cached_npm_package_keeps_its_risk_signals()
+    {
+        // Arrange
+        string cachePath = CreateCachePath();
+        PackageInfo cachedPackage = CreateNpmPackage();
+        cachedPackage.CacheUpdatedAt = DateTimeOffset.UtcNow.AddHours(-2);
+        cachedPackage.HasOsvRiskData = true;
+        await WriteCacheAsync(cachePath, cachedPackage);
+
+        var collection = new PackageInfoCollection(NullLogger.Instance, CreateSettings());
+        await collection.TryInitializeFromCache(cachePath);
+
+        // Act
+        PackageInfo package = collection.Add(CreateNpmPackage());
+
+        // Assert
+        package.HasOsvRiskData.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public async Task An_expired_npm_package_that_is_listed_twice_is_refreshed_only_once()
+    {
+        // Arrange
+        string cachePath = CreateCachePath();
+        PackageInfo cachedPackage = CreateNpmPackage();
+        cachedPackage.CacheUpdatedAt = DateTimeOffset.UtcNow.AddDays(-3);
+        cachedPackage.HasOsvRiskData = true;
+        await WriteCacheAsync(cachePath, cachedPackage);
+
+        var collection = new PackageInfoCollection(NullLogger.Instance, CreateSettings());
+        await collection.TryInitializeFromCache(cachePath);
+        collection.Add(CreateNpmPackage()).RepositoryUrl = "https://github.com/some/bogus";
+
+        // Act
+        PackageInfo package = collection.Add(CreateNpmPackage());
+
+        // Assert
+        package.RepositoryUrl.Should().Be("https://github.com/some/bogus");
+    }
+
+    [TestMethod]
     public void A_package_fetched_for_one_project_is_reused_for_the_next_project_of_the_same_run()
     {
         // Arrange
@@ -208,6 +269,14 @@ public class RiskCacheFreshnessSpecs
         ContributorCount = 5,
         DownloadCount = 1234,
         LatestStableVersion = "2.0.1"
+    };
+
+    private static PackageInfo CreateNpmPackage() => new()
+    {
+        Name = "bogus",
+        Version = "2.0.0",
+        Source = "npm",
+        SourceUrl = "https://registry.npmjs.org"
     };
 
     private static PackageInfo CreateFreshlyFetchedPackage() => new()
