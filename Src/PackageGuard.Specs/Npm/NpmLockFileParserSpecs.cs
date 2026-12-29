@@ -1,5 +1,6 @@
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Meziantou.Extensions.Logging.InMemory;
@@ -256,5 +257,88 @@ public class NpmLockFileParserSpecs
 
         // Verify the fetcher would use the correct registry URL (though it won't actually fetch in this test)
         privatePackage.Source.Should().Be("npm");
+    }
+
+    [TestMethod]
+    public async Task A_nested_package_is_collected_under_its_own_name()
+    {
+        // Arrange
+        string packageLockPath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(packageLockPath,
+            """
+            {
+              "lockfileVersion": 3,
+              "packages": {
+                "node_modules/@scope/parent/node_modules/nested-package": {
+                  "version": "1.0.0"
+                },
+                "node_modules/parent/node_modules/@scope/nested-package": {
+                  "version": "1.0.0"
+                },
+                "node_modules/@scope/parent/node_modules/@scope/other-nested-package": {
+                  "version": "1.0.0"
+                }
+              }
+            }
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("""{"versions":{}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new NpmLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(packageLockPath, packages);
+
+            // Assert
+            packages.Select(package => package.Name).Should().BeEquivalentTo("nested-package", "@scope/nested-package", "@scope/other-nested-package");
+        }
+        finally
+        {
+            File.Delete(packageLockPath);
+        }
+    }
+
+    [TestMethod]
+    public async Task An_aliased_package_is_collected_under_its_real_name()
+    {
+        // Arrange
+        string packageLockPath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(packageLockPath,
+            """
+            {
+              "lockfileVersion": 3,
+              "packages": {
+                "node_modules/package-alias": {
+                  "name": "real-package",
+                  "version": "1.0.0"
+                },
+                "node_modules/parent/node_modules/scoped-alias": {
+                  "name": "@scope/real-package",
+                  "version": "1.0.0"
+                }
+              }
+            }
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("""{"versions":{}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new NpmLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(packageLockPath, packages);
+
+            // Assert
+            packages.Select(package => package.Name).Should().BeEquivalentTo("real-package", "@scope/real-package");
+        }
+        finally
+        {
+            File.Delete(packageLockPath);
+        }
     }
 }
