@@ -54,28 +54,7 @@ internal class NpmLockFileParser
                 continue;
             }
 
-            // Extract package name from the path (e.g., "node_modules/express" -> "express")
-            string packageName = packagePath.StartsWith("node_modules/")
-                ? packagePath.Substring("node_modules/".Length)
-                : packagePath;
-
-            // Handle scoped packages (e.g., "@types/node")
-            if (packageName.Contains("/") && packageName.StartsWith("@"))
-            {
-                // For scoped packages, keep the full name including scope
-                // Already in correct format
-            }
-            else if (packageName.Contains("/"))
-            {
-                // For nested dependencies like "node_modules/express/node_modules/accepts",
-                // extract the last part
-                var parts = packageName.Split('/');
-                int nodeModulesIndex = Array.LastIndexOf(parts, "node_modules");
-                if (nodeModulesIndex >= 0 && nodeModulesIndex < parts.Length - 1)
-                {
-                    packageName = parts[nodeModulesIndex + 1];
-                }
-            }
+            string packageName = packageEntry.Name ?? GetPackageNameFromPath(packagePath);
 
             if (string.IsNullOrWhiteSpace(packageEntry.Version))
             {
@@ -111,6 +90,12 @@ internal class NpmLockFileParser
                 packageName, packageEntry.Version, packageInfo.License ?? "Unknown");
         }
     }
+
+    /// <summary>
+    /// Extracts the package name, including its scope, from the last <c>node_modules</c> folder in the path. For example,
+    /// <c>node_modules/@babel/core/node_modules/semver</c> gives <c>semver</c>.
+    /// </summary>
+    private static string GetPackageNameFromPath(string packagePath) => packagePath.Split("node_modules/")[^1];
 
     /// <summary>
     /// Loads and parses a package-lock.json file from the specified path.

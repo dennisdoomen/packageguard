@@ -9,6 +9,13 @@ namespace PackageGuard.Core.Npm;
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 internal class NpmPackageEntry
 {
+    /// <summary>
+    /// Gets or sets the real name of the package. npm only records it when it differs from the folder name, such as for
+    /// an aliased package.
+    /// </summary>
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
     [JsonPropertyName("version")]
     public string? Version { get; set; }
 
