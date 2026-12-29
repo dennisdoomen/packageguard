@@ -54,6 +54,29 @@ public class GitHubResponseCacheSpecs
         laterRun.Find(Url).Should().BeNull();
     }
 
+    [TestMethod]
+    public async Task An_old_response_that_was_recently_confirmed_survives_a_run_that_does_not_need_it()
+    {
+        // Arrange
+        await PersistResponseStoredAt(DateTimeOffset.UtcNow.AddDays(-31));
+
+        var confirmingRun = new GitHubResponseCache(NullLogger.Instance);
+        await confirmingRun.LoadAsync(cacheFilePath);
+        confirmingRun.MarkAsRevalidated(Url);
+        await confirmingRun.SaveAsync(cacheFilePath);
+
+        var unrelatedRun = new GitHubResponseCache(NullLogger.Instance);
+        await unrelatedRun.LoadAsync(cacheFilePath);
+
+        // Act
+        await unrelatedRun.SaveAsync(cacheFilePath);
+
+        // Assert
+        var laterRun = new GitHubResponseCache(NullLogger.Instance);
+        await laterRun.LoadAsync(cacheFilePath);
+        laterRun.Find(Url).Should().BeEquivalentTo(new { ETag = "\"some-tag\"" });
+    }
+
     private async Task PersistResponseStoredAt(DateTimeOffset storedAt)
     {
         GitHubResponseCacheEntry[] entries =

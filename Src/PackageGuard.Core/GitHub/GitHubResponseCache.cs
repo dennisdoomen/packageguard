@@ -38,6 +38,18 @@ internal sealed class GitHubResponseCache(ILogger logger)
     private static readonly TimeSpan UnusedLifetime = TimeSpan.FromDays(30);
 
     /// <summary>
+    /// How old the timestamp of a response must be before it is renewed when GitHub confirms that the response has
+    /// not changed.
+    /// </summary>
+    /// <remarks>
+    /// Never renewing the timestamp would drop a response that never changes once <see cref="UnusedLifetime"/> has
+    /// passed since its download, even if GitHub confirmed it the day before. Renewing it on every confirmation would
+    /// change the persisted cache file on every refresh, even when no response changed. Because of this interval, a
+    /// response can be dropped up to 7 days earlier than <see cref="UnusedLifetime"/> after its last confirmation.
+    /// </remarks>
+    private static readonly TimeSpan RenewalInterval = TimeSpan.FromDays(7);
+
+    /// <summary>
     /// Returns the cached entry for <paramref name="url"/>, or <see langword="null"/> when nothing is cached.
     /// </summary>
     public GitHubResponseCacheEntry? Find(string url)
@@ -117,9 +129,12 @@ internal sealed class GitHubResponseCache(ILogger logger)
     });
 
     /// <summary>
-    /// Marks an entry the API confirmed as unchanged as fresh for the remainder of this run, without touching its
-    /// stored timestamp, so a run in which nothing actually changed does not rewrite the persisted cache file.
+    /// Marks an entry the API confirmed as unchanged as fresh for the remainder of this run.
     /// </summary>
+    /// <remarks>
+    /// The timestamp is renewed at most once per <see cref="RenewalInterval"/>. That keeps a response that is still
+    /// in use from expiring, without changing the persisted cache file on every run in which nothing changed.
+    /// </remarks>
     public void MarkAsRevalidated(string url)
     {
         lock (entriesLock)
@@ -128,6 +143,11 @@ internal sealed class GitHubResponseCache(ILogger logger)
             {
                 entry.IsUsed = true;
                 entry.IsFreshThisRun = true;
+
+                if (DateTimeOffset.UtcNow - entry.StoredAt > RenewalInterval)
+                {
+                    entry.StoredAt = DateTimeOffset.UtcNow;
+                }
             }
         }
     }
@@ -162,7 +182,7 @@ internal sealed class GitHubResponseCache(ILogger logger)
     }
 
     /// <summary>
-    /// Persists every entry that was used during this run or stored recently to <paramref name="cacheFilePath"/>.
+    /// Persists every entry that was used during this run or stored or confirmed recently to <paramref name="cacheFilePath"/>.
     /// </summary>
     /// <remarks>
     /// A run in which every risk profile is still fresh asks GitHub for nothing. Keeping only what such a run used would

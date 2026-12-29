@@ -31,7 +31,7 @@ internal sealed partial class GitHubResponseCacheEntry
 
     /// <summary>
     /// The moment the entry's body was last fetched or confirmed missing. A later run that revalidates this entry
-    /// and finds it unchanged does not update this timestamp.
+    /// and finds it unchanged only updates this timestamp when it is more than a week old.
     /// </summary>
     [MemoryPackIgnore]
     public DateTimeOffset StoredAt { get; set; }
