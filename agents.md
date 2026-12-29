@@ -102,6 +102,7 @@ Config files are JSON (`packageguard.config.json` or `.packageguard/config.json`
 - Framework: **MSTest** (`[TestClass]`, `[TestMethod]`)
 - Assertions: **FluentAssertions**
 - Mocking: **FakeItEasy**
+- HTTP mocking: **Mockly**
 - Snapshot testing: **Verify** (used in `PackageGuard.ApiVerificationTests`)
 - Test fixtures: real `.csproj`/`package.json` projects live under `Src/PackageGuard.Specs/TestCases/` and are copied to the output directory; tests reference them by path.
 - Test methods are named in `Can_do_something` style (underscore-separated, verb-first).

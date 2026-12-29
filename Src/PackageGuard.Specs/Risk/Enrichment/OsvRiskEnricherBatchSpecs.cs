@@ -1,13 +1,11 @@
-using System;
 using System.Linq;
-using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.Package;
 using PackageGuard.Core.Risk.Enrichment;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.Risk.Enrichment;
 
@@ -25,8 +23,9 @@ public class OsvRiskEnricherBatchSpecs
     public async Task Looks_up_every_package_in_a_single_batch_request()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((_, _) => ScriptedResponse.Json(EmptyBatchResults(50)));
-        var enricher = new OsvRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForPost("https://api.osv.dev/v1/querybatch").RespondsWithContent(EmptyBatchResults(50));
+        var enricher = new OsvRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo[] packages = CreatePackages(50);
 
         // Act
@@ -37,7 +36,7 @@ public class OsvRiskEnricherBatchSpecs
         }
 
         // Assert
-        handler.RequestCount.Should().Be(1, "one batch answers for all fifty packages");
+        mock.Requests.Count.Should().Be(1, "one batch answers for all fifty packages");
         packages.Should().OnlyContain(package => package.HasOsvRiskData);
         packages.Should().OnlyContain(package => package.VulnerabilityCount == 0);
     }
@@ -46,12 +45,11 @@ public class OsvRiskEnricherBatchSpecs
     public async Task Fetches_the_detail_of_each_vulnerability_the_batch_turned_up()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.Contains("/vulns/")
-                ? ScriptedResponse.Json(Vulnerability)
-                : ScriptedResponse.Json(BatchResultsWithOneVulnerability));
+        var mock = new HttpMock();
+        mock.ForPost("https://api.osv.dev/v1/querybatch").RespondsWithContent(BatchResultsWithOneVulnerability);
+        mock.ForGet("https://api.osv.dev/v1/vulns/*").RespondsWithContent(Vulnerability);
 
-        var enricher = new OsvRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var enricher = new OsvRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo[] packages = CreatePackages(3);
 
         // Act
@@ -62,7 +60,7 @@ public class OsvRiskEnricherBatchSpecs
         }
 
         // Assert
-        handler.RequestCount.Should().Be(2, "the batch plus the one vulnerability it shares between packages");
+        mock.Requests.Count.Should().Be(2, "the batch plus the one vulnerability it shares between packages");
         packages[0].VulnerabilityCount.Should().Be(1);
         packages[0].MaxVulnerabilitySeverity.Should().BeApproximately(9.8, 0.01);
         packages[1].VulnerabilityCount.Should().Be(0);
@@ -72,12 +70,10 @@ public class OsvRiskEnricherBatchSpecs
     public async Task Reads_numeric_severity_scores_from_OSV_payloads()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith("/query") || request.RequestUri.AbsolutePath.EndsWith("/querybatch")
-                ? ScriptedResponse.Json(QueryWithNumericSeverity)
-                : throw new InvalidOperationException($"Unexpected OSV URL: {request.RequestUri}"));
+        var mock = new HttpMock();
+        mock.ForPost("https://api.osv.dev/v1/query").RespondsWithContent(QueryWithNumericSeverity);
 
-        var enricher = new OsvRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var enricher = new OsvRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackages(1).Single();
 
         // Act
@@ -93,12 +89,10 @@ public class OsvRiskEnricherBatchSpecs
     public async Task Reads_text_severity_scores_from_top_level_OSV_metadata()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith("/query") || request.RequestUri.AbsolutePath.EndsWith("/querybatch")
-                ? ScriptedResponse.Json(QueryWithTopLevelDatabaseSeverity)
-                : throw new InvalidOperationException($"Unexpected OSV URL: {request.RequestUri}"));
+        var mock = new HttpMock();
+        mock.ForPost("https://api.osv.dev/v1/query").RespondsWithContent(QueryWithTopLevelDatabaseSeverity);
 
-        var enricher = new OsvRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var enricher = new OsvRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackages(1).Single();
 
         // Act
@@ -114,12 +108,11 @@ public class OsvRiskEnricherBatchSpecs
     public async Task Falls_back_to_a_single_query_when_the_batch_result_is_truncated()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith("/querybatch")
-                ? ScriptedResponse.Json(TruncatedBatchResults)
-                : ScriptedResponse.Json("""{"vulns":[]}"""));
+        var mock = new HttpMock();
+        mock.ForPost("https://api.osv.dev/v1/querybatch").RespondsWithContent(TruncatedBatchResults);
+        mock.ForPost("https://api.osv.dev/v1/query").RespondsWithContent("""{"vulns":[]}""");
 
-        var enricher = new OsvRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var enricher = new OsvRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackages(1).Single();
 
         // Act
@@ -128,7 +121,7 @@ public class OsvRiskEnricherBatchSpecs
 
         // Assert
         package.HasOsvRiskData.Should().BeTrue();
-        handler.RequestedUrls.Should().Contain(url => url.EndsWith("/v1/query"));
+        mock.Requests.Should().Contain(request => request.Path == "/v1/query");
     }
 
     private static PackageInfo[] CreatePackages(int count) =>

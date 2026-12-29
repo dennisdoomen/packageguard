@@ -1,14 +1,14 @@
 using System;
-using System.Net.Http;
+using System.Net;
 using System.Threading.Tasks;
 using FluentAssertions;
 using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.GitHub;
 using PackageGuard.Core.Package;
 using PackageGuard.Core.Risk.Enrichment;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.GitHub;
 
@@ -26,10 +26,10 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
     public async Task Does_not_repeat_a_failed_repository_lookup_for_every_package_of_that_repository()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.WithRateLimit(ScriptedResponse.NotFound(), remaining: 4000));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/acme/widget").RespondsWithStatus(HttpStatusCode.NotFound);
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
@@ -38,7 +38,7 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
         await enricher.EnrichAsync(CreatePackage("Acme.Widget.Extensions"));
 
         // Assert
-        handler.RequestCount.Should().Be(1,
+        mock.Requests.Count.Should().Be(1,
             "the repository is only looked up once, however many packages point at it");
     }
 
@@ -46,10 +46,12 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
     public async Task Stops_looking_up_repositories_once_the_rate_limit_budget_is_spent()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.PrimaryRateLimited(TimeSpan.FromMinutes(45)));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/*")
+            .RespondsWithStatus(HttpStatusCode.Forbidden)
+            .WithRateLimit(remaining: 0, resetsIn: TimeSpan.FromMinutes(45));
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
@@ -57,17 +59,22 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
         await enricher.EnrichAsync(CreatePackage("Contoso.Gadget", "https://github.com/contoso/gadget"));
 
         // Assert
-        handler.RequestCount.Should().Be(1, "the second repository should not be attempted at all");
+        mock.Requests.Count.Should().Be(1, "the second repository should not be attempted at all");
     }
 
     [TestMethod]
     public async Task Unanswered_requests_mark_the_package_as_incomplete_with_unknown_signals()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) => AnswerOnlyRepositoryAndOwner(request,
-            () => ScriptedResponse.PrimaryRateLimited(TimeSpan.FromMinutes(45))));
+        HttpMock mock = CreateMockOfRepositoryAndOwner();
+        foreach (string otherUrl in new[] { "https://api.github.com/*", "https://api.github.com/*?*" })
+        {
+            mock.ForGet(otherUrl)
+                .RespondsWithStatus(HttpStatusCode.Forbidden)
+                .WithRateLimit(remaining: 0, resetsIn: TimeSpan.FromMinutes(45));
+        }
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var repositoryCache = new GitHubRepositoryRiskCache(NullLogger.Instance);
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client, repositoryCache);
         PackageInfo package = CreatePackage("Acme.Widget");
@@ -95,10 +102,10 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
     public async Task Treats_files_that_GitHub_reports_as_missing_as_absent()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            AnswerOnlyRepositoryAndOwner(request, ScriptedResponse.NotFound));
+        HttpMock mock = CreateMockOfRepositoryAndOwner();
+        mock.FailOnUnexpectedCalls = false; // Mockly answers every other request with a 404
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var repositoryCache = new GitHubRepositoryRiskCache(NullLogger.Instance);
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client, repositoryCache);
         PackageInfo package = CreatePackage("Acme.Widget");
@@ -137,8 +144,9 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
         byte[] legacyBytes = serialized[..^sizeof(int)];
         legacyBytes[0]--;
         PackageInfo package = MemoryPackSerializer.Deserialize<PackageInfo>(legacyBytes);
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/acme/widget").RespondsWithStatus(HttpStatusCode.NotFound);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         enricher.HasCachedData(package).Should().BeFalse();
@@ -156,8 +164,8 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
     [TestMethod]
     public async Task Reuses_current_package_signals_after_serialization()
     {
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        HttpMock mock = new HttpMock().RespondLikeGitHub();
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
         PackageInfo package = CreatePackage("Acme.Widget");
         await enricher.EnrichAsync(package);
@@ -170,8 +178,9 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
     [TestMethod]
     public async Task Clears_current_signals_after_package_metadata_is_invalidated()
     {
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/acme/widget").RespondsWithStatus(HttpStatusCode.NotFound);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
         PackageInfo package = CreatePackage("Acme.Widget");
         package.GitHubRiskDataVersion = GitHubRepositoryRiskCache.CurrentRiskDataVersion;
@@ -185,24 +194,24 @@ public class GitHubRepositoryRiskEnricherCachingSpecs
     }
 
     /// <summary>
-    /// Answers the repository and owner lookups, and hands every other request to <paramref name="otherwise"/>.
+    /// Creates a mock that only answers the repository and owner lookups.
     /// </summary>
-    private static HttpResponseMessage AnswerOnlyRepositoryAndOwner(HttpRequestMessage request,
-        Func<HttpResponseMessage> otherwise) =>
-        request.RequestUri!.AbsoluteUri switch
-        {
-            "https://api.github.com/repos/acme/widget" => ScriptedResponse.Json(
-                """
-                {
-                  "name": "widget",
-                  "owner": { "login": "acme", "type": "Organization" },
-                  "default_branch": "main",
-                  "html_url": "https://github.com/acme/widget"
-                }
-                """),
-            "https://api.github.com/orgs/acme" => ScriptedResponse.Json("""{ "created_at": "2015-01-01T00:00:00Z" }"""),
-            _ => otherwise()
-        };
+    private static HttpMock CreateMockOfRepositoryAndOwner()
+    {
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/acme/widget").RespondsWithContent(
+            """
+            {
+              "name": "widget",
+              "owner": { "login": "acme", "type": "Organization" },
+              "default_branch": "main",
+              "html_url": "https://github.com/acme/widget"
+            }
+            """);
+
+        mock.ForGet("https://api.github.com/orgs/acme").RespondsWithContent("""{ "created_at": "2015-01-01T00:00:00Z" }""");
+        return mock;
+    }
 
     private static PackageInfo CreatePackage(string name, string repositoryUrl = "https://github.com/acme/widget") =>
         new()

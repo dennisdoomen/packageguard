@@ -3,9 +3,9 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.GitHub;
 using PackageGuard.Core.Risk.Enrichment.GitHub;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.GitHub;
 
@@ -25,8 +25,9 @@ public class GitHubCommitHealthCollectorSpecs
               ]
               """.Replace("RECENTLY", recently);
 
-        var handler = new ScriptedHttpMessageHandler((_, _) => ScriptedResponse.Json(commits));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/acme/widget/commits?*").RespondsWithContent(commits);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var collector = new GitHubCommitHealthCollector(client);
 
         // Act

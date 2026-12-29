@@ -1,15 +1,14 @@
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Meziantou.Extensions.Logging.InMemory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core;
 using PackageGuard.Core.Npm;
 using PackageGuard.Core.Package;
-using PackageGuard.Specs.Common;
 using Pathy;
 
 namespace PackageGuard.Specs.Npm;
@@ -103,9 +102,10 @@ public class PnpmLockFileParserSpecs
                 requiresBuild: true
             """);
 
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"versions":{"1.2.3":{"scripts":{"install":"node build.js"}}}}"""));
-        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(
+            """{"versions":{"1.2.3":{"scripts":{"install":"node build.js"}}}}""");
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new PnpmLockFileParser(metadataFetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -9,10 +10,10 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.GitHub;
 using PackageGuard.Core.Package;
 using PackageGuard.Core.Risk.Enrichment;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.GitHub;
 
@@ -31,15 +32,19 @@ public class GitHubRepositorySnapshotSpecs
     {
         // Arrange
         var repository = new FakeGitHubRepository();
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Where(url => !url.EndsWith("/graphql", StringComparison.Ordinal)).Should().BeEquivalentTo(
+        mock.Requests
+            .Where(request => request.Path != "/graphql")
+            .Select(request => request.Uri!.ToString())
+            .Should().BeEquivalentTo(
             "https://api.github.com/repos/acme/widget",
             "https://api.github.com/repos/acme/widget/contributors?per_page=100",
             "https://api.github.com/repos/acme/widget/actions/runs?branch=main&per_page=10",
@@ -51,9 +56,11 @@ public class GitHubRepositorySnapshotSpecs
     {
         // Arrange
         var repository = new FakeGitHubRepository();
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var restClient = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
-        using var graphQlClient = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var restClient = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null,
+            mock.GetMessageHandler());
+        using var graphQlClient = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         PackageInfo collectedThroughRest = CreatePackage();
         PackageInfo collectedThroughGraphQl = CreatePackage();
 
@@ -77,8 +84,9 @@ public class GitHubRepositorySnapshotSpecs
     {
         // Arrange
         var repository = new FakeGitHubRepository { IsGraphQlFailing = true };
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
         PackageInfo package = CreatePackage();
 
@@ -86,7 +94,7 @@ public class GitHubRepositorySnapshotSpecs
         await enricher.EnrichAsync(package);
 
         // Assert
-        handler.RequestedUrls.Should().Contain(url => url.Contains("/contents/CHANGELOG.md"));
+        mock.Requests.Should().Contain(request => request.Path.EndsWith("/contents/CHANGELOG.md"));
         package.HasChangelog.Should().BeTrue();
     }
 
@@ -95,15 +103,16 @@ public class GitHubRepositorySnapshotSpecs
     {
         // Arrange
         var repository = new FakeGitHubRepository { IsEmpty = true };
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Should().Contain(url => url.Contains("/contents?ref="),
+        mock.Requests.Should().Contain(request => request.Path.EndsWith("/contents") && request.Query.StartsWith("?ref="),
             "the snapshot holds no root listing for a repository without commits");
     }
 
@@ -114,8 +123,9 @@ public class GitHubRepositorySnapshotSpecs
         var repository = new FakeGitHubRepository();
         repository.Files.Remove(".github/workflows/ci.yml");
 
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
         PackageInfo package = CreatePackage();
 
@@ -123,7 +133,7 @@ public class GitHubRepositorySnapshotSpecs
         await enricher.EnrichAsync(package);
 
         // Assert
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("/contents"));
+        mock.Requests.Should().NotContain(request => request.Path.Contains("/contents"));
         package.HasCoverageWorkflowSignal.Should().BeFalse();
     }
 
@@ -152,8 +162,9 @@ public class GitHubRepositorySnapshotSpecs
                   - run: dotnet test --collect coverlet
             """;
 
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
         PackageInfo package = CreatePackage();
 
@@ -163,7 +174,7 @@ public class GitHubRepositorySnapshotSpecs
         // Assert
         package.HasCoverageWorkflowSignal.Should().BeTrue("the seventh workflow collects coverage");
         package.HasIncompleteGitHubRiskData.Should().BeFalse("no workflow was left unread");
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("/contents"));
+        mock.Requests.Should().NotContain(request => request.Path.Contains("/contents"));
     }
 
     [TestMethod]
@@ -183,15 +194,16 @@ public class GitHubRepositorySnapshotSpecs
             }
         };
 
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Should().Contain(
+        mock.Requests.Select(request => request.Uri!.ToString()).Should().Contain(
             "https://api.github.com/repos/acme/shared/contents/.github%2Fworkflows%2Fbuild.yml?ref=main");
     }
 
@@ -200,15 +212,20 @@ public class GitHubRepositorySnapshotSpecs
     {
         // Arrange
         var repository = new FakeGitHubRepository();
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        string[] graphQlBodies = handler.RequestBodies.Where(body => body.Contains("\"query\"")).ToArray();
+        string[] graphQlBodies = mock.Requests
+            .Where(request => request.Path == "/graphql")
+            .Select(request => request.Body)
+            .ToArray();
+
         graphQlBodies.Should().HaveCount(3, "the overview, the files and the activity each take one query");
 
         foreach (string body in graphQlBodies)
@@ -231,15 +248,15 @@ public class GitHubRepositorySnapshotSpecs
     {
         // Arrange
         var repository = new FakeGitHubRepository();
-        var handler = new ScriptedHttpMessageHandler((request, _) => repository.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        HttpMock mock = repository.CreateMock();
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Should().NotContain(url => url.EndsWith("/graphql", StringComparison.Ordinal));
+        mock.Requests.Should().NotContain(request => request.Path == "/graphql");
     }
 
     private static PackageInfo CreatePackage() =>
@@ -258,6 +275,8 @@ public class GitHubRepositorySnapshotSpecs
 /// </summary>
 internal sealed class FakeGitHubRepository
 {
+    private const string ApiRoot = "https://api.github.com/repos/acme/widget";
+
     private static readonly string RecentDate = DateTimeOffset.UtcNow.AddDays(-10).ToString("O");
     private static readonly string OlderDate = DateTimeOffset.UtcNow.AddDays(-40).ToString("O");
 
@@ -285,17 +304,80 @@ internal sealed class FakeGitHubRepository
     public bool IsEmpty { get; init; }
 
     /// <summary>
-    /// Returns the response GitHub would give for the request.
+    /// Creates a mock that answers like GitHub does for the current state of this repository.
     /// </summary>
-    public HttpResponseMessage Respond(HttpRequestMessage request)
+    public HttpMock CreateMock()
     {
-        if (request.RequestUri!.AbsolutePath == "/graphql")
+        // Mockly answers with a 404 when no response is configured for a request.
+        var mock = new HttpMock { FailOnUnexpectedCalls = false };
+
+        mock.ForPost("https://api.github.com/graphql").RespondsWith(request => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            return ScriptedResponse.Json(RespondToGraphQl(request.Content!.ReadAsStringAsync().Result));
+            Content = new StringContent(RespondToGraphQl(request.Body))
+        });
+
+        AddFiles(mock);
+        AddActivity(mock);
+
+        return mock;
+    }
+
+    private void AddFiles(HttpMock mock)
+    {
+        mock.ForGet($"{ApiRoot}/contents?ref=*").RespondsWithJsonContent(RootEntryNames.Select(name => new { name }));
+
+        if (WorkflowPaths.Length > 0)
+        {
+            mock.ForGet($"{ApiRoot}/contents/.github/workflows?ref=*")
+                .RespondsWithJsonContent(WorkflowPaths.Select(path => new { path }));
         }
 
-        string body = FindRestBody(request.RequestUri.ToString());
-        return body is null ? ScriptedResponse.NotFound() : ScriptedResponse.Json(body);
+        foreach ((string path, string text) in Files)
+        {
+            mock.ForGet($"{ApiRoot}/contents/{path}?*").RespondsWithJsonContent(Encode(text));
+        }
+
+        mock.ForGet($"{ApiRoot}/readme").RespondsWithJsonContent(Encode(Files["README.md"]));
+    }
+
+    private static object Encode(string text) => new { content = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) };
+
+    private static void AddActivity(HttpMock mock)
+    {
+        mock.ForGet("https://api.github.com/orgs/acme").RespondsWithContent("""{"created_at":"2015-01-01T00:00:00Z"}""");
+        mock.ForGet(ApiRoot).RespondsWithContent(
+            """
+            {"name":"widget","default_branch":"main","html_url":"https://github.com/acme/widget",
+             "owner":{"login":"acme","type":"Organization"}}
+            """);
+
+        mock.ForGet($"{ApiRoot}/commits").WithQueryParam("path")
+            .RespondsWithJsonContent(new[] { new { commit = new { author = new { date = RecentDate } } } });
+
+        mock.ForGet($"{ApiRoot}/commits?*").RespondsWithJsonContent(new[]
+        {
+            new
+            {
+                author = new { login = "maintainer" },
+                commit = new
+                {
+                    author = new { email = "maintainer@acme.com", date = RecentDate },
+                    verification = new { verified = true }
+                }
+            }
+        });
+
+        mock.ForGet($"{ApiRoot}/releases?*").RespondsWithContent(
+            $$"""
+              [{"tag_name":"v1.0.0","body":"First release","published_at":"{{OlderDate}}","created_at":"{{OlderDate}}",
+                "prerelease":false,"target_commitish":"main","immutable":true}]
+              """);
+
+        mock.ForGet($"{ApiRoot}/issues?*").RespondsWithContent("[]");
+        mock.ForGet($"{ApiRoot}/pulls?*").RespondsWithContent("[]");
+        mock.ForGet($"{ApiRoot}/contributors?*").RespondsWithContent("""[{"login":"maintainer","contributions":50}]""");
+        mock.ForGet($"{ApiRoot}/actions/runs?*").RespondsWithContent("""{"workflow_runs":[]}""");
+        mock.ForGet($"{ApiRoot}/branches/*").RespondsWithContent("""{"protected":true}""");
     }
 
     private string[] RootEntryNames =>
@@ -395,54 +477,4 @@ internal sealed class FakeGitHubRepository
           "closedBugIssues":{"nodes":[]},
           "pullRequests":{"nodes":[]}}}}
         """;
-
-    private string FindRestBody(string url) => url switch
-    {
-        "https://api.github.com/repos/acme/widget" =>
-            """
-            {"name":"widget","default_branch":"main","html_url":"https://github.com/acme/widget",
-             "owner":{"login":"acme","type":"Organization"}}
-            """,
-        "https://api.github.com/orgs/acme" => """{"created_at":"2015-01-01T00:00:00Z"}""",
-        _ when url.StartsWith("https://api.github.com/repos/acme/widget/contents?ref=", StringComparison.Ordinal) =>
-            JsonSerializer.Serialize(RootEntryNames.Select(name => new { name })),
-        _ when url.Contains("/contents/.github/workflows?ref=") =>
-            WorkflowPaths.Length == 0 ? null : JsonSerializer.Serialize(WorkflowPaths.Select(path => new { path })),
-        _ when url.Contains("/repos/acme/widget/contents/") => FileContent(url),
-        _ when url.EndsWith("/readme", StringComparison.Ordinal) => FileContentOf("README.md"),
-        _ when url.Contains("&path=") => JsonSerializer.Serialize(new[] { new { commit = new { author = new { date = RecentDate } } } }),
-        _ when url.Contains("/commits?") => JsonSerializer.Serialize(new[]
-        {
-            new
-            {
-                author = new { login = "maintainer" },
-                commit = new
-                {
-                    author = new { email = "maintainer@acme.com", date = RecentDate },
-                    verification = new { verified = true }
-                }
-            }
-        }),
-        _ when url.Contains("/releases") =>
-            $$"""
-              [{"tag_name":"v1.0.0","body":"First release","published_at":"{{OlderDate}}","created_at":"{{OlderDate}}",
-                "prerelease":false,"target_commitish":"main","immutable":true}]
-              """,
-        _ when url.Contains("/issues?") || url.Contains("/pulls?") => "[]",
-        _ when url.Contains("/contributors") => """[{"login":"maintainer","contributions":50}]""",
-        _ when url.Contains("/actions/runs") => """{"workflow_runs":[]}""",
-        _ when url.Contains("/branches/") => """{"protected":true}""",
-        _ => null
-    };
-
-    private string FileContent(string url)
-    {
-        string encodedPath = url.Split("/contents/")[1].Split('?')[0];
-        return FileContentOf(Uri.UnescapeDataString(encodedPath));
-    }
-
-    private string FileContentOf(string path) =>
-        Files.TryGetValue(path, out string text)
-            ? JsonSerializer.Serialize(new { content = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) })
-            : null;
 }

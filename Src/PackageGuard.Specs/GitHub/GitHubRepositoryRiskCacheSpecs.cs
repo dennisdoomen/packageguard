@@ -6,10 +6,10 @@ using FluentAssertions;
 using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.GitHub;
 using PackageGuard.Core.Package;
 using PackageGuard.Core.Risk.Enrichment;
-using PackageGuard.Specs.Common;
 using Pathy;
 
 namespace PackageGuard.Specs.GitHub;
@@ -30,23 +30,23 @@ public class GitHubRepositoryRiskCacheSpecs
         // Arrange
         string cachePath = CreateCachePath();
         var firstRunCache = new GitHubRepositoryRiskCache(NullLogger.Instance);
-        var firstRunHandler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
-        await EnrichAsync(firstRunHandler, firstRunCache, CreatePackage("Acme.Widget"));
+        HttpMock firstRunMock = new HttpMock().RespondLikeGitHub();
+        await EnrichAsync(firstRunMock, firstRunCache, CreatePackage("Acme.Widget"));
         await firstRunCache.SaveAsync(cachePath);
 
         var laterRunCache = new GitHubRepositoryRiskCache(NullLogger.Instance);
         await laterRunCache.LoadAsync(cachePath);
-        var laterRunHandler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
+        HttpMock laterRunMock = new HttpMock().RespondLikeGitHub();
         PackageInfo package = CreatePackage("Acme.Widget");
 
         try
         {
             // Act
             GitHubRepositoryRiskEnricher.ClearCache();
-            await EnrichAsync(laterRunHandler, laterRunCache, package);
+            await EnrichAsync(laterRunMock, laterRunCache, package);
 
             // Assert
-            laterRunHandler.RequestCount.Should().Be(0, "the profile of the repository was already collected");
+            laterRunMock.Requests.Should().BeEmpty("the profile of the repository was already collected");
             package.HasGitHubRiskData.Should().BeTrue();
             package.OwnerIsOrganization.Should().BeTrue();
         }
@@ -62,23 +62,22 @@ public class GitHubRepositoryRiskCacheSpecs
         // Arrange
         string cachePath = CreateCachePath();
         var firstRunCache = new GitHubRepositoryRiskCache(NullLogger.Instance);
-        await EnrichAsync(new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request)),
-            firstRunCache, CreatePackage("Acme.Widget"));
+        await EnrichAsync(new HttpMock().RespondLikeGitHub(), firstRunCache, CreatePackage("Acme.Widget"));
 
         await firstRunCache.SaveAsync(cachePath);
 
         var laterRunCache = new GitHubRepositoryRiskCache(NullLogger.Instance) { MaxAge = TimeSpan.Zero };
         await laterRunCache.LoadAsync(cachePath);
-        var laterRunHandler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
+        HttpMock laterRunMock = new HttpMock().RespondLikeGitHub();
 
         try
         {
             // Act
             GitHubRepositoryRiskEnricher.ClearCache();
-            await EnrichAsync(laterRunHandler, laterRunCache, CreatePackage("Acme.Widget"));
+            await EnrichAsync(laterRunMock, laterRunCache, CreatePackage("Acme.Widget"));
 
             // Assert
-            laterRunHandler.RequestCount.Should().BeGreaterThan(0, "the cached profile is too old to reuse");
+            laterRunMock.Requests.Should().NotBeEmpty("the cached profile is too old to reuse");
         }
         finally
         {
@@ -128,26 +127,26 @@ public class GitHubRepositoryRiskCacheSpecs
     public async Task Describes_a_repository_once_however_many_packages_come_out_of_it()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
+        HttpMock mock = new HttpMock().RespondLikeGitHub();
         var cache = new GitHubRepositoryRiskCache(NullLogger.Instance);
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client, cache);
 
         // Act
         await enricher.EnrichAsync(CreatePackage("Acme.Widget.Core"));
-        int afterFirstPackage = handler.RequestCount;
+        int afterFirstPackage = mock.Requests.Count;
         await enricher.EnrichAsync(CreatePackage("Acme.Widget.Abstractions"));
         await enricher.EnrichAsync(CreatePackage("Acme.Widget.Extensions"));
 
         // Assert
-        handler.RequestCount.Should().Be(afterFirstPackage,
+        mock.Requests.Count.Should().Be(afterFirstPackage,
             "the profile is keyed by repository, not by the packages that come out of it");
     }
 
-    private static async Task EnrichAsync(ScriptedHttpMessageHandler handler, GitHubRepositoryRiskCache cache,
+    private static async Task EnrichAsync(HttpMock mock, GitHubRepositoryRiskCache cache,
         PackageInfo package)
     {
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client, cache);
         await enricher.EnrichAsync(package);
     }
@@ -161,8 +160,7 @@ public class GitHubRepositoryRiskCacheSpecs
         // Arrange
         string cachePath = CreateCachePath();
         var firstRunCache = new GitHubRepositoryRiskCache(NullLogger.Instance);
-        await EnrichAsync(new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request)),
-            firstRunCache, CreatePackage("Acme.Widget"));
+        await EnrichAsync(new HttpMock().RespondLikeGitHub(), firstRunCache, CreatePackage("Acme.Widget"));
 
         await firstRunCache.SaveAsync(cachePath);
 

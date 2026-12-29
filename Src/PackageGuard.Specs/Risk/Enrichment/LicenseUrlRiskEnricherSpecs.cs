@@ -1,12 +1,13 @@
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.Package;
 using PackageGuard.Core.Risk.Enrichment;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.Risk.Enrichment;
 
@@ -26,8 +27,9 @@ public class LicenseUrlRiskEnricherSpecs
     public async Task Validates_a_license_url_shared_by_several_packages_only_once()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("{}"));
-        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForHead(SharedLicenseUrl).RespondsWithStatus(HttpStatusCode.OK);
+        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, mock.GetClient());
 
         // Act
         await enricher.EnrichAsync(CreatePackage("Acme.Core"));
@@ -35,32 +37,33 @@ public class LicenseUrlRiskEnricherSpecs
         await enricher.EnrichAsync(CreatePackage("Acme.Extensions"));
 
         // Assert
-        handler.RequestCount.Should().Be(1, "whole families of packages point at the same license");
+        mock.Requests.Count.Should().Be(1, "whole families of packages point at the same license");
     }
 
     [TestMethod]
     public async Task Asks_only_for_the_headers_of_a_license_document()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("{}"));
-        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForHead(SharedLicenseUrl).RespondsWithStatus(HttpStatusCode.OK);
+        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, mock.GetClient());
 
         // Act
         await enricher.EnrichAsync(CreatePackage("Acme.Core"));
 
         // Assert
-        handler.Requests.Single().Method.Should().Be(HttpMethod.Head);
+        mock.Requests.Should().ContainSingle().Which.Method.Should().Be(HttpMethod.Head);
     }
 
     [TestMethod]
     public async Task Falls_back_to_a_get_when_the_server_rejects_a_head_request()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((_, attempt) => attempt == 1
-            ? new HttpResponseMessage(System.Net.HttpStatusCode.MethodNotAllowed)
-            : ScriptedResponse.Json("{}"));
+        var mock = new HttpMock();
+        mock.ForHead(SharedLicenseUrl).RespondsWithStatus(HttpStatusCode.MethodNotAllowed);
+        mock.ForGet(SharedLicenseUrl).RespondsWithStatus(HttpStatusCode.OK);
 
-        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("Acme.Core");
 
         // Act
@@ -68,15 +71,16 @@ public class LicenseUrlRiskEnricherSpecs
 
         // Assert
         package.HasValidLicenseUrl.Should().BeTrue();
-        handler.Requests.Select(request => request.Method).Should().Equal(HttpMethod.Head, HttpMethod.Get);
+        mock.Requests.Select(request => request.Method).Should().Equal(HttpMethod.Head, HttpMethod.Get);
     }
 
     [TestMethod]
     public async Task Reports_an_unreachable_license_url_as_invalid()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
-        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForHead(SharedLicenseUrl).RespondsWithStatus(HttpStatusCode.NotFound);
+        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("Acme.Core");
 
         // Act
@@ -91,8 +95,8 @@ public class LicenseUrlRiskEnricherSpecs
     public async Task Accepts_a_well_known_license_url_without_a_network_request()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
-        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        var enricher = new LicenseUrlRiskEnricher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("Acme.Core");
         package.LicenseUrl = "http://www.apache.org/licenses/LICENSE-2.0";
 
@@ -102,7 +106,7 @@ public class LicenseUrlRiskEnricherSpecs
         // Assert
         package.HasValidLicenseUrl.Should().BeTrue();
         package.HasValidatedLicenseUrl.Should().BeTrue();
-        handler.Requests.Should().BeEmpty();
+        mock.Requests.Should().BeEmpty();
     }
 
     private static PackageInfo CreatePackage(string name) =>
