@@ -475,6 +475,22 @@ public class PolicyDecisionSpecs
     }
 
     [TestMethod]
+    public void The_age_of_a_too_recent_package_is_reported_in_days_and_hours()
+    {
+        // Arrange
+        var denyList = new DenyList { MinPackageAgeDays = { ["nuget"] = 3 } };
+        PackageInfo package = CreatePackage();
+        package.PublishedAt = DateTimeOffset.UtcNow.AddDays(-2).AddHours(-23.5);
+
+        // Act
+        PolicyDecision decision = denyList.EvaluateRiskDeny(package);
+
+        // Assert
+        decision.IsMatch.Should().BeTrue();
+        decision.Reason.Should().StartWith("published 2 day(s) and 23 hour(s) ago");
+    }
+
+    [TestMethod]
     public void Does_not_deny_a_package_older_than_the_minimum_age()
     {
         // Arrange

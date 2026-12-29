@@ -248,14 +248,15 @@ public class DenyList : PackagePolicy
 
         if (MinPackageAgeDays.TryGetValue(package.GetPackageEcosystem(), out int minAgeDays) && package.PublishedAt is { } publishedAt)
         {
-            double ageDays = (DateTimeOffset.UtcNow - publishedAt).TotalDays;
-            if (ageDays < minAgeDays)
+            TimeSpan age = DateTimeOffset.UtcNow - publishedAt;
+            if (age.TotalDays < minAgeDays)
             {
                 matches.Add(new PolicyDecision
                 {
                     IsMatch = true,
                     Severity = MinPackageAgeDaysSeverity ?? Severity ?? PolicySeverity.Error,
-                    Reason = $"published {ageDays:0.#} day(s) ago, which is less than the minimum age of {minAgeDays} day(s)",
+                    Reason = $"published {age.Days} day(s) and {age.Hours} hour(s) ago, " +
+                             $"which is less than the minimum age of {minAgeDays} day(s)",
                     Resolution = $"Use an older version, wait until this version is {minAgeDays} day(s) old, or add it to the " +
                                  "riskExceptions section of your config. Set expiresOn to make the exception temporary"
                 });
