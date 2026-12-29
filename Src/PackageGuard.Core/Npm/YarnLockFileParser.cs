@@ -137,7 +137,7 @@ internal class YarnLockFileParser
                 // Prefer the resolution (e.g. "express@npm:4.18.2"), because the key of an aliased package starts with
                 // the alias instead of the real package name.
                 string? resolution = packageData.TryGetValue("resolution", out object? resolutionObj)
-                    ? resolutionObj?.ToString()
+                    ? resolutionObj.ToString()
                     : null;
 
                 string packageName = ParseYarnV2PackageKey(resolution ?? key);
@@ -158,7 +158,7 @@ internal class YarnLockFileParser
                 // Format: "package@npm:version"
                 if (version == null && resolution != null)
                 {
-                    var resMatch = Regex.Match(resolution, @"@npm:(.+)$");
+                    var resMatch = Regex.Match(resolution, "@npm:(.+)$");
                     if (resMatch.Success)
                     {
                         version = resMatch.Groups[1].Value;
