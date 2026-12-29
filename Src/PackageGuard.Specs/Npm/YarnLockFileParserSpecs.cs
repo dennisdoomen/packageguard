@@ -247,4 +247,174 @@ public class YarnLockFileParserSpecs
             File.Delete(lockFilePath);
         }
     }
+
+    [TestMethod]
+    public async Task Every_version_of_a_package_in_a_yarn_v1_lock_file_is_collected()
+    {
+        // Arrange
+        string lockFilePath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(lockFilePath,
+            """
+            # yarn lockfile v1
+
+            multi-version-package@^1.5.1:
+              version "1.7.0"
+              resolved "https://registry.yarnpkg.com/multi-version-package/-/multi-version-package-1.7.0.tgz"
+
+            multi-version-package@^4.0.2:
+              version "4.1.2"
+              resolved "https://registry.yarnpkg.com/multi-version-package/-/multi-version-package-4.1.2.tgz"
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
+            """{"versions":{"1.7.0":{},"4.1.2":{}}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(lockFilePath, packages);
+
+            // Assert
+            packages.Select(package => (package.Name, package.Version)).Should().BeEquivalentTo(
+            [
+                ("multi-version-package", "1.7.0"),
+                ("multi-version-package", "4.1.2")
+            ]);
+        }
+        finally
+        {
+            File.Delete(lockFilePath);
+        }
+    }
+
+    [TestMethod]
+    public async Task Every_version_of_a_package_in_a_yarn_v2_lock_file_is_collected()
+    {
+        // Arrange
+        string lockFilePath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(lockFilePath,
+            """
+            __metadata:
+              version: 6
+
+            "multi-version-package@npm:^1.5.1":
+              version: 1.7.0
+              resolution: "multi-version-package@npm:1.7.0"
+
+            "multi-version-package@npm:^4.0.2":
+              version: 4.1.2
+              resolution: "multi-version-package@npm:4.1.2"
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
+            """{"versions":{"1.7.0":{},"4.1.2":{}}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(lockFilePath, packages);
+
+            // Assert
+            packages.Select(package => (package.Name, package.Version)).Should().BeEquivalentTo(
+            [
+                ("multi-version-package", "1.7.0"),
+                ("multi-version-package", "4.1.2")
+            ]);
+        }
+        finally
+        {
+            File.Delete(lockFilePath);
+        }
+    }
+
+    [TestMethod]
+    public async Task An_aliased_package_in_a_yarn_v1_lock_file_is_collected_under_its_real_name()
+    {
+        // Arrange
+        string lockFilePath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(lockFilePath,
+            """
+            # yarn lockfile v1
+
+            "package-alias@npm:real-package@^4.2.0", real-package@^4.1.0:
+              version "4.2.3"
+              resolved "https://registry.yarnpkg.com/real-package/-/real-package-4.2.3.tgz"
+
+            "scoped-alias@npm:@scope/real-package@^7.0.0":
+              version "7.0.0"
+              resolved "https://registry.yarnpkg.com/@scope/real-package/-/real-package-7.0.0.tgz"
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
+            """{"versions":{"4.2.3":{},"7.0.0":{}}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(lockFilePath, packages);
+
+            // Assert
+            packages.Select(package => (package.Name, package.Version)).Should().BeEquivalentTo(
+            [
+                ("real-package", "4.2.3"),
+                ("@scope/real-package", "7.0.0")
+            ]);
+        }
+        finally
+        {
+            File.Delete(lockFilePath);
+        }
+    }
+
+    [TestMethod]
+    public async Task An_aliased_package_in_a_yarn_v2_lock_file_is_collected_under_its_real_name()
+    {
+        // Arrange
+        string lockFilePath = Path.GetTempFileName();
+        await File.WriteAllTextAsync(lockFilePath,
+            """
+            __metadata:
+              version: 6
+
+            "package-alias@npm:real-package@^4.2.0, real-package@npm:^4.1.0":
+              version: 4.2.3
+              resolution: "real-package@npm:4.2.3"
+
+            "scoped-alias@npm:@scope/real-package@^7.0.0":
+              version: 7.0.0
+              resolution: "@scope/real-package@npm:7.0.0"
+            """);
+
+        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
+            """{"versions":{"4.2.3":{},"7.0.0":{}}}"""));
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
+        var packages = new PackageInfoCollection(NullLogger.Instance);
+
+        try
+        {
+            // Act
+            await parser.CollectPackageMetadata(lockFilePath, packages);
+
+            // Assert
+            packages.Select(package => (package.Name, package.Version)).Should().BeEquivalentTo(
+            [
+                ("real-package", "4.2.3"),
+                ("@scope/real-package", "7.0.0")
+            ]);
+        }
+        finally
+        {
+            File.Delete(lockFilePath);
+        }
+    }
 }
