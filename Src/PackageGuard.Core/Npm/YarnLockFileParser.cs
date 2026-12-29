@@ -57,7 +57,7 @@ internal class YarnLockFileParser
             // Detect Yarn version based on format
             bool isYarnV2 = IsYarnV2Format(content);
 
-            Dictionary<string, YarnPackageData> parsedPackages;
+            IReadOnlyList<YarnPackageData> parsedPackages;
             if (isYarnV2)
             {
                 logger.LogDebug("Detected Yarn v2+ format (YAML)");
@@ -71,11 +71,11 @@ internal class YarnLockFileParser
 
             logger.LogInformation("Successfully parsed yarn.lock with {PackageCount} packages", parsedPackages.Count);
 
-            foreach (var (packageName, packageData) in parsedPackages)
+            foreach (YarnPackageData packageData in parsedPackages)
             {
                 var packageInfo = new PackageInfo
                 {
-                    Name = packageName,
+                    Name = packageData.Name,
                     Version = packageData.Version,
                     License = null, // Yarn lock files typically don't include license info
                     Source = "npm",
@@ -92,7 +92,7 @@ internal class YarnLockFileParser
                 await metadataFetcher.FetchMetadataAsync(packageInfo);
 
                 logger.LogDebug("Added Yarn package {Name} {Version} with license {License}",
-                    packageName, packageData.Version, packageInfo.License ?? "Unknown");
+                    packageData.Name, packageData.Version, packageInfo.License ?? "Unknown");
             }
         }
         catch (Exception ex)
@@ -111,11 +111,11 @@ internal class YarnLockFileParser
     }
 
     /// <summary>
-    /// Parses the Yarn v2+ YAML lock file format into a dictionary of packages.
+    /// Parses the Yarn v2+ YAML lock file format into a list with every version of every package.
     /// </summary>
-    private Dictionary<string, YarnPackageData> ParseYarnV2Lock(string content)
+    private IReadOnlyList<YarnPackageData> ParseYarnV2Lock(string content)
     {
-        var packages = new Dictionary<string, YarnPackageData>();
+        var packages = new List<YarnPackageData>();
 
         try
         {
@@ -134,8 +134,13 @@ internal class YarnLockFileParser
                     continue;
                 }
 
-                // Parse package descriptor like "express@npm:^4.18.2"
-                string packageName = ParseYarnV2PackageKey(key);
+                // Prefer the resolution (e.g. "express@npm:4.18.2"), because the key of an aliased package starts with
+                // the alias instead of the real package name.
+                string? resolution = packageData.TryGetValue("resolution", out object? resolutionObj)
+                    ? resolutionObj?.ToString()
+                    : null;
+
+                string packageName = ParseYarnV2PackageKey(resolution ?? key);
 
                 if (string.IsNullOrEmpty(packageName))
                 {
@@ -149,19 +154,14 @@ internal class YarnLockFileParser
                     version = versionObj.ToString();
                 }
 
-                if (packageData.TryGetValue("resolution", out object? resolutionObj))
+                // Extract version from resolution if not present
+                // Format: "package@npm:version"
+                if (version == null && resolution != null)
                 {
-                    string? resolution = resolutionObj.ToString();
-
-                    // Extract version from resolution if not present
-                    // Format: "package@npm:version"
-                    if (version == null && resolution != null)
+                    var resMatch = Regex.Match(resolution, @"@npm:(.+)$");
+                    if (resMatch.Success)
                     {
-                        var resMatch = Regex.Match(resolution, @"@npm:(.+)$");
-                        if (resMatch.Success)
-                        {
-                            version = resMatch.Groups[1].Value;
-                        }
+                        version = resMatch.Groups[1].Value;
                     }
                 }
 
@@ -171,14 +171,15 @@ internal class YarnLockFileParser
                     string resolvedUrl =
                         $"https://registry.yarnpkg.com/{packageName}/-/{packageName.Split('/').Last()}-{version}.tgz";
 
-                    packages[packageName] = new YarnPackageData
+                    packages.Add(new YarnPackageData
                     {
+                        Name = packageName,
                         Version = version,
                         SourceUrl = resolvedUrl,
                         IntegrityHash = packageData.TryGetValue("checksum", out object? checksum)
                             ? checksum.ToString()
                             : null
-                    };
+                    });
                 }
             }
         }
@@ -225,11 +226,11 @@ internal class YarnLockFileParser
     }
 
     /// <summary>
-    /// Parses the Yarn v1 custom text lock file format into a dictionary of packages.
+    /// Parses the Yarn v1 custom text lock file format into a list with every version of every package.
     /// </summary>
-    private Dictionary<string, YarnPackageData> ParseYarnV1Lock(string content)
+    private IReadOnlyList<YarnPackageData> ParseYarnV1Lock(string content)
     {
-        var packages = new Dictionary<string, YarnPackageData>();
+        var packages = new List<YarnPackageData>();
         var lines = content.Split('\n');
 
         string? currentPackageName = null;
@@ -257,19 +258,24 @@ internal class YarnLockFileParser
                 // Save previous package if exists
                 if (currentPackageName != null)
                 {
-                    packages[currentPackageName] = new YarnPackageData
+                    packages.Add(new YarnPackageData
                     {
+                        Name = currentPackageName,
                         Version = currentVersion,
                         SourceUrl = currentResolved,
                         ArtifactUrl = currentResolved,
                         IntegrityHash = currentIntegrityHash
-                    };
+                    });
                 }
 
                 // Parse package name from declaration like: "@babel/core@^7.0.0", @babel/core@^7.0.0:
                 string packageDeclaration = line.TrimEnd(':');
                 // Remove quotes if present
                 packageDeclaration = packageDeclaration.Trim('"', '\'');
+
+                // Remove the alias from an aliased package: alias@npm:package@version
+                packageDeclaration = Regex.Replace(packageDeclaration,
+                    @"^(?:@[^/]+/)?[^@]+@npm:(?=(?:@[^/@\s]+/)?[^@/,\s""]+@)", "");
 
                 // Extract actual package name (before @ version specifier)
                 // Handle scoped packages like @babel/core@^7.0.0
@@ -317,13 +323,14 @@ internal class YarnLockFileParser
         // Save last package
         if (currentPackageName != null)
         {
-            packages[currentPackageName] = new YarnPackageData
+            packages.Add(new YarnPackageData
             {
+                Name = currentPackageName,
                 Version = currentVersion,
                 SourceUrl = currentResolved,
                 ArtifactUrl = currentResolved,
                 IntegrityHash = currentIntegrityHash
-            };
+            });
         }
 
         return packages;
@@ -344,10 +351,15 @@ internal class YarnLockFileParser
     }
 
     /// <summary>
-    /// Holds the resolved version and download URL for a package entry parsed from a yarn.lock file.
+    /// Holds the name, resolved version and download URL for a package entry parsed from a yarn.lock file.
     /// </summary>
     private class YarnPackageData
     {
+        /// <summary>
+        /// Gets the name of the package. A lock file can contain multiple versions of it, so it is not unique.
+        /// </summary>
+        public required string Name { get; init; }
+
         /// <summary>
         /// Gets or sets the resolved version of the package.
         /// </summary>
