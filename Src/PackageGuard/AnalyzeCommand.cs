@@ -121,7 +121,7 @@ public sealed class AnalyzeCommand(ILogger logger) : AsyncCommand<AnalyzeCommand
                 "Detected a pull request, so reusing cached risk data regardless of its age. Use --no-pr for a full scan");
         }
 
-        bool canSkip = settings.PullRequest || (settings.IsPullRequestDetected && !settings.ReportRisk);
+        bool canSkip = settings.PullRequest || settings is { IsPullRequestDetected: true, ReportRisk: false };
         if (!canSkip || !string.IsNullOrWhiteSpace(settings.Sbom))
         {
             return true;
