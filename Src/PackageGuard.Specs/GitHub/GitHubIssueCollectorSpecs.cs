@@ -1,32 +1,32 @@
 using System;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.GitHub;
 using PackageGuard.Core.Risk.Enrichment.GitHub;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.GitHub;
 
 [TestClass]
 public class GitHubIssueCollectorSpecs
 {
+    private const string IssuesUrl = "https://api.github.com/repos/acme/widget/issues";
+
     private static readonly GitHubRepositoryContext Repository =
         new("https://api.github.com/repos/acme/widget", "main", "acme", "widget", true, "", null);
 
     [TestMethod]
     public async Task Unavailable_comments_and_closed_issues_do_not_become_negative_results()
     {
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith("/comments", StringComparison.Ordinal) ||
-            request.RequestUri.ToString().Contains("/issues?state=closed")
-                ? ScriptedResponse.NotFound()
-                : FakeGitHub.Respond(request, 5));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet($"{IssuesUrl}/*/comments?*").RespondsWithStatus(HttpStatusCode.NotFound);
+        mock.ForGet($"{IssuesUrl}?state=closed*").RespondsWithStatus(HttpStatusCode.NotFound);
+        mock.RespondLikeGitHub(openBugIssueCount: 5);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         using GitHubRequestFailureScope scope = GitHubRequestFailureScope.Begin();
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
@@ -42,8 +42,9 @@ public class GitHubIssueCollectorSpecs
     [TestMethod]
     public async Task Missing_issue_endpoint_leaves_counts_unknown_without_marking_the_request_as_failed()
     {
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet($"{IssuesUrl}?*").RespondsWithStatus(HttpStatusCode.NotFound);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         using GitHubRequestFailureScope scope = GitHubRequestFailureScope.Begin();
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
@@ -57,13 +58,12 @@ public class GitHubIssueCollectorSpecs
     public async Task Missing_issue_timeline_leaves_reopened_count_unknown()
     {
         string closedAt = DateTimeOffset.UtcNow.ToString("O");
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.ToString().Contains("state=open")
-                ? ScriptedResponse.Json("[]")
-                : request.RequestUri.ToString().Contains("state=closed")
-                    ? ScriptedResponse.Json($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""")
-                    : ScriptedResponse.NotFound());
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet($"{IssuesUrl}?state=open*").RespondsWithContent("[]");
+        mock.ForGet($"{IssuesUrl}?state=closed*")
+            .RespondsWithContent($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""");
+        mock.ForGet($"{IssuesUrl}/1/timeline?*").RespondsWithStatus(HttpStatusCode.NotFound);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         using GitHubRequestFailureScope scope = GitHubRequestFailureScope.Begin();
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
@@ -76,9 +76,10 @@ public class GitHubIssueCollectorSpecs
     [TestMethod]
     public async Task Forbidden_issue_endpoint_marks_the_request_as_failed_and_leaves_counts_unknown()
     {
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.WithRateLimit(new HttpResponseMessage(HttpStatusCode.Forbidden), 4000));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet($"{IssuesUrl}?*").RespondsWithStatus(HttpStatusCode.Forbidden)
+            .WithRateLimit(remaining: 4000);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         using GitHubRequestFailureScope scope = GitHubRequestFailureScope.Begin();
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
@@ -90,8 +91,9 @@ public class GitHubIssueCollectorSpecs
     [TestMethod]
     public async Task Malformed_issue_listing_marks_the_request_as_failed()
     {
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("{}"));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet($"{IssuesUrl}?*").RespondsWithContent("{}");
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         using GitHubRequestFailureScope scope = GitHubRequestFailureScope.Begin();
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
@@ -103,8 +105,8 @@ public class GitHubIssueCollectorSpecs
     [TestMethod]
     public async Task Small_open_issue_sample_does_not_produce_response_rates()
     {
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request, 1));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        HttpMock mock = new HttpMock().RespondLikeGitHub(openBugIssueCount: 1);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
 
@@ -117,13 +119,13 @@ public class GitHubIssueCollectorSpecs
     public async Task Finds_the_first_maintainer_response_on_a_later_comment_page()
     {
         string firstPage = ManyEvents("""{"author_association":"NONE","created_at":"2026-01-01T12:00:00Z"}""");
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith("/comments", StringComparison.Ordinal)
-                ? ScriptedResponse.Json(request.RequestUri.Query.Contains("page=2")
-                    ? """[{"author_association":"MEMBER","created_at":"2026-01-02T00:00:00Z"}]"""
-                    : firstPage)
-                : FakeGitHub.Respond(request, 5));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet($"{IssuesUrl}/*/comments").WithQueryParam("page", "2")
+            .RespondsWithContent("""[{"author_association":"MEMBER","created_at":"2026-01-02T00:00:00Z"}]""");
+
+        mock.ForGet($"{IssuesUrl}/*/comments?*").RespondsWithContent(firstPage);
+        mock.RespondLikeGitHub(openBugIssueCount: 5);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
 
@@ -137,15 +139,15 @@ public class GitHubIssueCollectorSpecs
     {
         string closedAt = DateTimeOffset.UtcNow.ToString("O");
         string firstPage = ManyEvents("""{"event":"labeled"}""");
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.ToString().Contains("state=closed")
-                ? ScriptedResponse.Json($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""")
-                : request.RequestUri.AbsolutePath.EndsWith("/timeline", StringComparison.Ordinal)
-                    ? ScriptedResponse.Json(request.RequestUri.Query.Contains("page=2")
-                        ? """[{"event":"reopened"}]"""
-                        : firstPage)
-                    : FakeGitHub.Respond(request, 0));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        var mock = new HttpMock();
+        mock.ForGet($"{IssuesUrl}?state=closed*")
+            .RespondsWithContent($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""");
+        mock.ForGet($"{IssuesUrl}/1/timeline").WithQueryParam("page", "2")
+            .RespondsWithContent("""[{"event":"reopened"}]""");
+
+        mock.ForGet($"{IssuesUrl}/1/timeline?*").RespondsWithContent(firstPage);
+        mock.RespondLikeGitHub(openBugIssueCount: 0);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
 
@@ -160,13 +162,18 @@ public class GitHubIssueCollectorSpecs
         string closedAt = DateTimeOffset.UtcNow.ToString("O");
         string firstPage = timeline ? ManyEvents("""{"event":"labeled"}""")
             : ManyEvents("""{"author_association":"NONE","created_at":"2026-01-01T12:00:00Z"}""");
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith(timeline ? "/timeline" : "/comments", StringComparison.Ordinal)
-                ? request.RequestUri.Query.Contains("page=2") ? ScriptedResponse.NotFound() : ScriptedResponse.Json(firstPage)
-                : timeline && request.RequestUri.ToString().Contains("state=closed")
-                    ? ScriptedResponse.Json($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""")
-                    : FakeGitHub.Respond(request, 5));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        string eventsUrl = $"{IssuesUrl}/*/{(timeline ? "timeline" : "comments")}";
+        var mock = new HttpMock();
+        mock.ForGet(eventsUrl).WithQueryParam("page", "2").RespondsWithStatus(HttpStatusCode.NotFound);
+        mock.ForGet($"{eventsUrl}?*").RespondsWithContent(firstPage);
+        if (timeline)
+        {
+            mock.ForGet($"{IssuesUrl}?state=closed*")
+                .RespondsWithContent($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""");
+        }
+
+        mock.RespondLikeGitHub(openBugIssueCount: 5);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
 
@@ -189,13 +196,17 @@ public class GitHubIssueCollectorSpecs
         string closedAt = DateTimeOffset.UtcNow.ToString("O");
         string fullPage = timeline ? ManyEvents("""{"event":"labeled"}""")
             : ManyEvents("""{"author_association":"NONE","created_at":"2026-01-01T12:00:00Z"}""");
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith(timeline ? "/timeline" : "/comments", StringComparison.Ordinal)
-                ? ScriptedResponse.Json(fullPage)
-                : timeline && request.RequestUri.ToString().Contains("state=closed")
-                    ? ScriptedResponse.Json($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""")
-                : FakeGitHub.Respond(request, 5));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        string eventsUrl = $"{IssuesUrl}/*/{(timeline ? "timeline" : "comments")}";
+        var mock = new HttpMock();
+        mock.ForGet($"{eventsUrl}?*").RespondsWithContent(fullPage);
+        if (timeline)
+        {
+            mock.ForGet($"{IssuesUrl}?state=closed*")
+                .RespondsWithContent($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""");
+        }
+
+        mock.RespondLikeGitHub(openBugIssueCount: 5);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         using GitHubRequestFailureScope scope = GitHubRequestFailureScope.Begin();
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);
@@ -203,12 +214,12 @@ public class GitHubIssueCollectorSpecs
         if (timeline)
         {
             result.ReopenedBugIssueCountLast90Days.Should().BeNull();
-            handler.RequestedUrls.Count(url => url.Contains("/timeline?", StringComparison.Ordinal)).Should().Be(10);
+            mock.Requests.Count(request => request.Path.EndsWith("/timeline")).Should().Be(10);
         }
         else
         {
             result.IssueResponseCoverage.Should().BeNull();
-            handler.RequestedUrls.Count(url => url.Contains("/comments?", StringComparison.Ordinal)).Should().Be(50);
+            mock.Requests.Count(request => request.Path.EndsWith("/comments")).Should().Be(50);
         }
 
         scope.HasFailures.Should().BeTrue();
@@ -220,13 +231,17 @@ public class GitHubIssueCollectorSpecs
     public async Task Malformed_issue_events_leave_the_affected_metric_unknown(bool timeline)
     {
         string closedAt = DateTimeOffset.UtcNow.ToString("O");
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath.EndsWith(timeline ? "/timeline" : "/comments", StringComparison.Ordinal)
-                ? ScriptedResponse.Json("[{}]")
-                : timeline && request.RequestUri.ToString().Contains("state=closed")
-                    ? ScriptedResponse.Json($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""")
-                    : FakeGitHub.Respond(request, 5));
-        using var client = new GitHubApiClient(NullLogger.Instance, null, null, handler);
+        string eventsUrl = $"{IssuesUrl}/*/{(timeline ? "timeline" : "comments")}";
+        var mock = new HttpMock();
+        mock.ForGet($"{eventsUrl}?*").RespondsWithContent("[{}]");
+        if (timeline)
+        {
+            mock.ForGet($"{IssuesUrl}?state=closed*")
+                .RespondsWithContent($$"""[{"number":1,"closed_at":"{{closedAt}}"}]""");
+        }
+
+        mock.RespondLikeGitHub(openBugIssueCount: 5);
+        using var client = new GitHubApiClient(NullLogger.Instance, null, null, mock.GetMessageHandler());
         using GitHubRequestFailureScope scope = GitHubRequestFailureScope.Begin();
 
         GitHubIssueData result = await new GitHubIssueCollector(client).CollectAsync(Repository);

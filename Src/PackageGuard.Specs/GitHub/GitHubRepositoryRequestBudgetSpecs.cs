@@ -1,15 +1,14 @@
 using System;
 using System.Linq;
-using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.CSharp.FetchingStrategies;
 using PackageGuard.Core.GitHub;
 using PackageGuard.Core.Package;
 using PackageGuard.Core.Risk.Enrichment;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.GitHub;
 
@@ -27,15 +26,15 @@ public class GitHubRepositoryRequestBudgetSpecs
     public async Task Lists_the_closed_pull_requests_only_once()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        HttpMock mock = new HttpMock().RespondLikeGitHub();
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Where(url => url.Contains("/pulls?")).Should().HaveCount(1,
+        mock.Requests.Where(request => request.Path.EndsWith("/pulls")).Should().HaveCount(1,
             "the merge-time and review metrics come out of the same listing");
     }
 
@@ -43,15 +42,15 @@ public class GitHubRepositoryRequestBudgetSpecs
     public async Task Does_not_probe_for_a_security_policy_that_the_root_listing_rules_out()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        HttpMock mock = new HttpMock().RespondLikeGitHub();
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("SECURITY"),
+        mock.Requests.Should().NotContain(request => request.Path.Contains("SECURITY"),
             "the repository root holds neither SECURITY.md nor a .github directory");
     }
 
@@ -59,15 +58,15 @@ public class GitHubRepositoryRequestBudgetSpecs
     public async Task Reads_the_comments_of_at_most_a_sample_of_the_open_bug_issues()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request, openBugIssueCount: 80));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        HttpMock mock = new HttpMock().RespondLikeGitHub(openBugIssueCount: 80);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Where(url => url.Contains("/comments?", StringComparison.Ordinal))
+        mock.Requests.Where(request => request.Path.EndsWith("/comments"))
             .Should().HaveCount(20, "reading every one of the 80 issues would cost 80 requests");
     }
 
@@ -75,8 +74,8 @@ public class GitHubRepositoryRequestBudgetSpecs
     public async Task Reads_the_repository_license_and_its_risk_metadata_from_a_single_response()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        HttpMock mock = new HttpMock().RespondLikeGitHub();
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var licenseFetcher = new GitHubLicenseFetcher(NullLogger.Instance, client);
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
         PackageInfo package = CreatePackage();
@@ -87,15 +86,15 @@ public class GitHubRepositoryRequestBudgetSpecs
 
         // Assert
         package.License.Should().Be("MIT");
-        handler.RequestedUrls.Count(url => url == "https://api.github.com/repos/acme/widget").Should().Be(1);
+        mock.Requests.Count(request => request.Path == "/repos/acme/widget").Should().Be(1);
     }
 
     [TestMethod]
     public async Task Looks_up_the_repository_of_several_packages_from_the_same_repository_only_once()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) => FakeGitHub.Respond(request));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        HttpMock mock = new HttpMock().RespondLikeGitHub();
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var licenseFetcher = new GitHubLicenseFetcher(NullLogger.Instance, client);
 
         // Act
@@ -104,51 +103,53 @@ public class GitHubRepositoryRequestBudgetSpecs
         await licenseFetcher.FetchLicenseAsync(CreatePackage("Acme.Widget.Extensions"));
 
         // Assert
-        handler.RequestCount.Should().Be(1, "all three packages share one repository");
+        mock.Requests.Count.Should().Be(1, "all three packages share one repository");
     }
 
     [TestMethod]
     public async Task Collects_the_issue_and_review_detail_in_a_single_graphql_request_when_a_token_is_configured()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath == "/graphql"
-                ? ScriptedResponse.Json(FakeGitHub.RepositoryActivity)
-                : FakeGitHub.Respond(request, openBugIssueCount: 80));
+        var graphQlRequests = new RequestCollection();
+        HttpMock mock = new HttpMock().RespondLikeGitHub(openBugIssueCount: 80);
+        mock.ForPost("https://api.github.com/graphql")
+            .CollectingRequestsIn(graphQlRequests)
+            .RespondsWithContent(FakeGitHub.RepositoryActivity);
 
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestBodies.Should().ContainSingle(body => body.Contains("query RepositoryActivity"));
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("/comments?", StringComparison.Ordinal));
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("/reviews?"));
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("/timeline?"));
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("/pulls?"));
-        handler.RequestedUrls.Should().NotContain(url => url.Contains("/issues?"));
+        graphQlRequests.Should().ContainSingle(request => request.Body.Contains("query RepositoryActivity"));
+        mock.Requests.Should().NotContain(request => request.Path.EndsWith("/comments"));
+        mock.Requests.Should().NotContain(request => request.Path.EndsWith("/reviews"));
+        mock.Requests.Should().NotContain(request => request.Path.EndsWith("/timeline"));
+        mock.Requests.Should().NotContain(request => request.Path.EndsWith("/pulls"));
+        mock.Requests.Should().NotContain(request => request.Path.EndsWith("/issues"));
     }
 
     [TestMethod]
     public async Task Falls_back_to_the_rest_api_when_the_graphql_query_fails()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.AbsolutePath == "/graphql"
-                ? ScriptedResponse.Json("""{"errors":[{"message":"Bad credentials"}]}""")
-                : FakeGitHub.Respond(request));
+        HttpMock mock = new HttpMock().RespondLikeGitHub();
+        mock.ForPost("https://api.github.com/graphql")
+            .RespondsWithContent("""{"errors":[{"message":"Bad credentials"}]}""");
 
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
         var enricher = new GitHubRepositoryRiskEnricher(NullLogger.Instance, client);
 
         // Act
         await enricher.EnrichAsync(CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Should().Contain(url => url.Contains("/issues?state=open"));
-        handler.RequestedUrls.Should().Contain(url => url.Contains("/pulls?"));
+        mock.Requests.Should().Contain(request => request.Path.EndsWith("/issues") && request.Query.StartsWith("?state=open"));
+        mock.Requests.Should().Contain(request => request.Path.EndsWith("/pulls"));
     }
 
     private static PackageInfo CreatePackage(string name = "Acme.Widget") =>
@@ -167,34 +168,33 @@ public class GitHubRepositoryRequestBudgetSpecs
 internal static class FakeGitHub
 {
     /// <summary>
-    /// Returns a plausible response for the given request, or a 404 for anything the enricher should not ask for.
+    /// Adds a plausible response for every endpoint the enricher reads, and a 404 for anything it should not ask for.
+    /// Responses that were already configured take precedence.
     /// </summary>
-    public static HttpResponseMessage Respond(HttpRequestMessage request, int openBugIssueCount = 3)
+    public static HttpMock RespondLikeGitHub(this HttpMock mock, int openBugIssueCount = 3)
     {
-        string url = request.RequestUri!.ToString();
-        string body = FindBody(url, openBugIssueCount);
+        // Mockly answers with a 404 when no response is configured for a request.
+        mock.FailOnUnexpectedCalls = false;
 
-        return body is null ? ScriptedResponse.NotFound() : ScriptedResponse.Json(body);
+        mock.ForGet("https://api.github.com/orgs/acme").RespondsWithContent("""{"created_at":"2015-01-01T00:00:00Z"}""");
+        mock.ForGet(ApiRoot).RespondsWithContent(Repository);
+        mock.ForGet($"{ApiRoot}/contents?ref=*").RespondsWithContent(RootContents);
+        mock.ForGet($"{ApiRoot}/issues?state=open*").RespondsWithContent(OpenIssues(openBugIssueCount));
+        mock.ForGet($"{ApiRoot}/issues?state=closed*").RespondsWithContent("[]");
+        mock.ForGet($"{ApiRoot}/issues/*/comments?*").RespondsWithContent("[]");
+        mock.ForGet($"{ApiRoot}/pulls?*").RespondsWithContent(ClosedPullRequests);
+        mock.ForGet($"{ApiRoot}/pulls/*/reviews?*").RespondsWithContent("[]");
+        mock.ForGet($"{ApiRoot}/contributors?*").RespondsWithContent("""[{"login":"maintainer","contributions":50}]""");
+        mock.ForGet($"{ApiRoot}/commits?*").RespondsWithContent("[]");
+        mock.ForGet($"{ApiRoot}/releases?*").RespondsWithContent("[]");
+        mock.ForGet($"{ApiRoot}/actions/runs?*").RespondsWithContent("""{"workflow_runs":[]}""");
+        mock.ForGet($"{ApiRoot}/branches/*").RespondsWithContent("""{"protected":true}""");
+        mock.ForGet($"{ApiRoot}/readme").RespondsWithContent("""{"content":""}""");
+
+        return mock;
     }
 
-    private static string FindBody(string url, int openBugIssueCount) => url switch
-    {
-        "https://api.github.com/repos/acme/widget" => Repository,
-        "https://api.github.com/orgs/acme" => """{"created_at":"2015-01-01T00:00:00Z"}""",
-        _ when url.Contains("/contents?ref=") => RootContents,
-        _ when url.Contains("/issues?state=open") => OpenIssues(openBugIssueCount),
-        _ when url.Contains("/comments?", StringComparison.Ordinal) => "[]",
-        _ when url.Contains("/issues?state=closed") => "[]",
-        _ when url.Contains("/pulls?") => ClosedPullRequests,
-        _ when url.Contains("/reviews?") => "[]",
-        _ when url.Contains("/contributors") => """[{"login":"maintainer","contributions":50}]""",
-        _ when url.Contains("/commits?") => "[]",
-        _ when url.Contains("/releases") => "[]",
-        _ when url.Contains("/actions/runs") => """{"workflow_runs":[]}""",
-        _ when url.Contains("/branches/") => """{"protected":true}""",
-        _ when url.Contains("/readme") => """{"content":""}""",
-        _ => null
-    };
+    private const string ApiRoot = "https://api.github.com/repos/acme/widget";
 
     /// <summary>
     /// A GraphQL response carrying the issue and pull request activity of the fake repository.

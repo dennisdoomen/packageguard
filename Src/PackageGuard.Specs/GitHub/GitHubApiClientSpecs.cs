@@ -1,13 +1,17 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.GitHub;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.GitHub;
 
@@ -20,8 +24,9 @@ public class GitHubApiClientSpecs
     public async Task Returns_the_parsed_response_of_a_successful_request()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((_, _) => ScriptedResponse.Json("""{"name":"widget"}"""));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        var mock = new HttpMock();
+        mock.ForGet(Url).RespondsWithContent("""{"name":"widget"}""");
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
 
         // Act
         using JsonDocument document = await client.GetJsonAsync(Url);
@@ -34,29 +39,31 @@ public class GitHubApiClientSpecs
     public async Task Retries_a_request_that_hits_the_secondary_rate_limit()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((_, attempt) => attempt == 1
-            ? ScriptedResponse.SecondaryRateLimited()
-            : ScriptedResponse.Json("""{"name":"widget"}"""));
+        var mock = new HttpMock();
+        mock.ForGet(Url)
+            .RespondsWithStatus(HttpStatusCode.Forbidden).WithHeader("retry-after", "0")
+            .ThenRespondsWithContent("""{"name":"widget"}""");
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
 
         // Act
         using JsonDocument document = await client.GetJsonAsync(Url);
 
         // Assert
         document.Should().NotBeNull();
-        handler.RequestCount.Should().Be(2);
+        mock.Requests.Count.Should().Be(2);
     }
 
     [TestMethod]
     public async Task Retries_a_403_that_carries_neither_a_retry_after_nor_an_exhausted_budget_header()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((_, attempt) => attempt == 1
-            ? ScriptedResponse.SecondaryRateLimitedWithoutHeaders()
-            : ScriptedResponse.Json("""{"name":"widget"}"""));
+        var mock = new HttpMock();
+        mock.ForGet(Url)
+            .RespondsWithStatus(HttpStatusCode.Forbidden).WithRateLimit(remaining: 3000)
+            .ThenRespondsWithContent("""{"name":"widget"}""");
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
 
         // Act
         using JsonDocument document = await client.GetJsonAsync(Url);
@@ -64,17 +71,19 @@ public class GitHubApiClientSpecs
         // Assert
         document.Should().NotBeNull(
             "a 403 without those headers is still GitHub's secondary rate limit, not a permission failure");
-        handler.RequestCount.Should().Be(2);
+        mock.Requests.Count.Should().Be(2);
     }
 
     [TestMethod]
     public async Task Stops_requesting_once_the_budget_is_spent_and_the_reset_is_far_away()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.PrimaryRateLimited(TimeSpan.FromMinutes(45)));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/*")
+            .RespondsWithStatus(HttpStatusCode.Forbidden)
+            .WithRateLimit(remaining: 0, resetsIn: TimeSpan.FromMinutes(45));
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
 
         // Act
         using JsonDocument first = await client.GetJsonAsync(Url);
@@ -84,17 +93,17 @@ public class GitHubApiClientSpecs
         first.Should().BeNull("the budget was spent");
         second.Should().BeNull("no further requests should be attempted");
         client.IsExhausted.Should().BeTrue();
-        handler.RequestCount.Should().Be(1, "the second URL should never reach the network");
+        mock.Requests.Count.Should().Be(1, "the second URL should never reach the network");
     }
 
     [TestMethod]
     public async Task Skips_optional_requests_once_the_budget_drops_into_the_reserve()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.WithRateLimit(ScriptedResponse.Json("{}"), remaining: 12));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/*").RespondsWithContent("{}").WithRateLimit(remaining: 12);
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         await client.GetJsonAsync(Url);
 
         // Act
@@ -106,17 +115,17 @@ public class GitHubApiClientSpecs
         // Assert
         optional.Should().BeNull("optional signals make way for the packages still to be scanned");
         essential.Should().NotBeNull("essential requests keep going while the budget allows any request");
-        handler.RequestCount.Should().Be(2);
+        mock.Requests.Count.Should().Be(2);
     }
 
     [TestMethod]
     public async Task Does_not_report_an_optional_request_skipped_to_save_the_budget_as_a_failure()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.WithRateLimit(ScriptedResponse.Json("{}"), remaining: 12));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/*").RespondsWithContent("{}").WithRateLimit(remaining: 12);
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         await client.GetJsonAsync(Url);
 
         using GitHubRequestFailureScope failures = GitHubRequestFailureScope.Begin();
@@ -134,10 +143,12 @@ public class GitHubApiClientSpecs
     public async Task Reports_an_essential_request_that_the_spent_budget_prevents_as_a_failure()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.PrimaryRateLimited(TimeSpan.FromMinutes(45)));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/*")
+            .RespondsWithStatus(HttpStatusCode.Forbidden)
+            .WithRateLimit(remaining: 0, resetsIn: TimeSpan.FromMinutes(45));
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         await client.GetJsonAsync(Url);
 
         using GitHubRequestFailureScope failures = GitHubRequestFailureScope.Begin();
@@ -154,9 +165,10 @@ public class GitHubApiClientSpecs
     public async Task Serves_a_repeated_request_from_the_response_it_already_received()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("""{"name":"widget"}"""));
+        var mock = new HttpMock();
+        mock.ForGet(Url).RespondsWithContent("""{"name":"widget"}""");
         var cache = new GitHubResponseCache(NullLogger.Instance);
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, cache, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, cache, mock.GetMessageHandler());
         await client.GetJsonAsync(Url);
 
         // Act
@@ -165,17 +177,18 @@ public class GitHubApiClientSpecs
         // Assert
         repeated.Should().NotBeNull();
         repeated!.RootElement.GetProperty("name").GetString().Should().Be("widget");
-        handler.RequestCount.Should().Be(1, "GitHub data does not change over the course of a single run");
+        mock.Requests.Count.Should().Be(1, "GitHub data does not change over the course of a single run");
     }
 
     [TestMethod]
     public async Task Keeps_only_the_properties_the_caller_reads()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """[{"sha":"abc","author":{"login":"jane","avatar_url":"x"},"commit":{"message":"m","author":{"date":"2026-01-01T00:00:00Z"}}}]"""));
+        var mock = new HttpMock();
+        mock.ForGet(Url).RespondsWithContent(
+            """[{"sha":"abc","author":{"login":"jane","avatar_url":"x"},"commit":{"message":"m","author":{"date":"2026-01-01T00:00:00Z"}}}]""");
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
 
         // Act
         using JsonDocument document = await client.GetJsonAsync(Url,
@@ -190,11 +203,13 @@ public class GitHubApiClientSpecs
     public async Task Fetches_a_body_again_when_it_was_cached_for_other_properties()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.Json("""{"name":"widget","html_url":"https://github.com/acme/widget"}""", eTag: "\"abc123\""));
+        var mock = new HttpMock();
+        mock.ForGet(Url)
+            .RespondsWithContent("""{"name":"widget","html_url":"https://github.com/acme/widget"}""")
+            .WithHeader("ETag", "\"abc123\"");
 
         var cache = new GitHubResponseCache(NullLogger.Instance);
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, cache, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, cache, mock.GetMessageHandler());
         await client.GetJsonAsync(Url, fields: GitHubResponseFields.Of("name"));
 
         // Act
@@ -202,7 +217,7 @@ public class GitHubApiClientSpecs
 
         // Assert
         document!.RootElement.GetProperty("html_url").GetString().Should().Be("https://github.com/acme/widget");
-        handler.Requests.Last().Headers.IfNoneMatch.Should().BeEmpty(
+        mock.Requests.Last().Headers.IfNoneMatch.Should().BeEmpty(
             "a 304 would hand back the cached body, which lacks the property");
     }
 
@@ -211,11 +226,12 @@ public class GitHubApiClientSpecs
     {
         // Arrange
         string cacheFilePath = Path.Combine(Path.GetTempPath(), $"packageguard-{Guid.NewGuid():N}.bin");
-        var firstRunHandler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.Json("""{"name":"widget"}""", eTag: "\"abc123\""));
+        var firstRunMock = new HttpMock();
+        firstRunMock.ForGet(Url).RespondsWithContent("""{"name":"widget"}""").WithHeader("ETag", "\"abc123\"");
 
         var firstRunCache = new GitHubResponseCache(NullLogger.Instance);
-        using (var firstRunClient = new GitHubApiClient(NullLogger.Instance, null, firstRunCache, firstRunHandler))
+        using (var firstRunClient = new GitHubApiClient(NullLogger.Instance, null, firstRunCache,
+                   firstRunMock.GetMessageHandler()))
         {
             await firstRunClient.GetJsonAsync(Url);
         }
@@ -225,8 +241,10 @@ public class GitHubApiClientSpecs
         var laterRunCache = new GitHubResponseCache(NullLogger.Instance);
         await laterRunCache.LoadAsync(cacheFilePath);
 
-        var laterRunHandler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotModified);
-        using var laterRunClient = new GitHubApiClient(NullLogger.Instance, null, laterRunCache, laterRunHandler);
+        var laterRunMock = new HttpMock();
+        laterRunMock.ForGet(Url).RespondsWithStatus(HttpStatusCode.NotModified);
+        using var laterRunClient = new GitHubApiClient(NullLogger.Instance, null, laterRunCache,
+            laterRunMock.GetMessageHandler());
 
         try
         {
@@ -236,7 +254,7 @@ public class GitHubApiClientSpecs
             // Assert
             revalidated.Should().NotBeNull();
             revalidated!.RootElement.GetProperty("name").GetString().Should().Be("widget");
-            laterRunHandler.Requests.Single().Headers.IfNoneMatch.ToString().Should().Be("\"abc123\"");
+            laterRunMock.Requests.Should().ContainSingle().Which.Headers.IfNoneMatch.ToString().Should().Be("\"abc123\"");
         }
         finally
         {
@@ -251,11 +269,12 @@ public class GitHubApiClientSpecs
         string firstCacheFilePath = Path.Combine(Path.GetTempPath(), $"packageguard-{Guid.NewGuid():N}.bin");
         string secondCacheFilePath = Path.Combine(Path.GetTempPath(), $"packageguard-{Guid.NewGuid():N}.bin");
 
-        var firstRunHandler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.Json("""{"name":"widget"}""", eTag: "\"abc123\""));
+        var firstRunMock = new HttpMock();
+        firstRunMock.ForGet(Url).RespondsWithContent("""{"name":"widget"}""").WithHeader("ETag", "\"abc123\"");
 
         var firstRunCache = new GitHubResponseCache(NullLogger.Instance);
-        using (var firstRunClient = new GitHubApiClient(NullLogger.Instance, null, firstRunCache, firstRunHandler))
+        using (var firstRunClient = new GitHubApiClient(NullLogger.Instance, null, firstRunCache,
+                   firstRunMock.GetMessageHandler()))
         {
             await firstRunClient.GetJsonAsync(Url);
         }
@@ -265,12 +284,14 @@ public class GitHubApiClientSpecs
         var laterRunCache = new GitHubResponseCache(NullLogger.Instance);
         await laterRunCache.LoadAsync(firstCacheFilePath);
 
-        var laterRunHandler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotModified);
+        var laterRunMock = new HttpMock();
+        laterRunMock.ForGet(Url).RespondsWithStatus(HttpStatusCode.NotModified);
 
         try
         {
             // Act
-            using (var laterRunClient = new GitHubApiClient(NullLogger.Instance, null, laterRunCache, laterRunHandler))
+            using (var laterRunClient = new GitHubApiClient(NullLogger.Instance, null, laterRunCache,
+                       laterRunMock.GetMessageHandler()))
             {
                 await laterRunClient.GetJsonAsync(Url);
             }
@@ -294,24 +315,26 @@ public class GitHubApiClientSpecs
     public async Task Remembers_that_a_resource_does_not_exist()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
+        var mock = new HttpMock();
+        mock.ForGet(Url).RespondsWithStatus(HttpStatusCode.NotFound);
         var cache = new GitHubResponseCache(NullLogger.Instance);
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, cache, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, cache, mock.GetMessageHandler());
 
         // Act
         await client.GetJsonAsync(Url);
         await client.GetJsonAsync(Url);
 
         // Assert
-        handler.RequestCount.Should().Be(1, "a known-missing resource should not be probed again");
+        mock.Requests.Count.Should().Be(1, "a known-missing resource should not be probed again");
     }
 
     [TestMethod]
     public async Task Does_not_report_a_missing_resource_as_a_failure()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(ScriptedResponse.NotFound);
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        var mock = new HttpMock();
+        mock.ForGet(Url).RespondsWithStatus(HttpStatusCode.NotFound);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
 
         using GitHubRequestFailureScope failures = GitHubRequestFailureScope.Begin();
 
@@ -327,8 +350,20 @@ public class GitHubApiClientSpecs
     public async Task Keeps_the_number_of_concurrent_requests_below_the_secondary_rate_limit()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("{}"));
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        int concurrentRequestCount = 0;
+        var observedConcurrency = new ConcurrentQueue<int>();
+
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/acme/widget/pulls/*").RespondsWith(async _ =>
+        {
+            observedConcurrency.Enqueue(Interlocked.Increment(ref concurrentRequestCount));
+            await Task.Yield();
+            Interlocked.Decrement(ref concurrentRequestCount);
+
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        });
+
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
 
         Task<JsonDocument>[] requests = Enumerable.Range(0, 60)
             .Select(index => client.GetJsonAsync($"https://api.github.com/repos/acme/widget/pulls/{index}"))
@@ -338,8 +373,8 @@ public class GitHubApiClientSpecs
         JsonDocument[] responses = await Task.WhenAll(requests);
 
         // Assert
-        handler.RequestCount.Should().Be(60);
-        handler.PeakConcurrentRequestCount.Should().BeLessThanOrEqualTo(8);
+        mock.Requests.Count.Should().Be(60);
+        observedConcurrency.Max().Should().BeLessThanOrEqualTo(8);
 
         foreach (JsonDocument response in responses)
         {
@@ -351,14 +386,16 @@ public class GitHubApiClientSpecs
     public async Task Sends_the_configured_token_as_a_bearer_credential()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("{}"));
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        var mock = new HttpMock();
+        mock.ForGet(Url).RespondsWithContent("{}");
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
 
         // Act
         await client.GetJsonAsync(Url);
 
         // Assert
-        handler.Requests.Single().Headers.Authorization!.ToString().Should().Be("Bearer secret-token");
+        mock.Requests.Should().ContainSingle().Which.Headers.Authorization!.ToString().Should().Be("Bearer secret-token");
     }
 
     [TestMethod]
@@ -366,18 +403,19 @@ public class GitHubApiClientSpecs
     {
         // Arrange
         const string movedUrl = "https://api.github.com/repositories/42";
-        var handler = new ScriptedHttpMessageHandler((request, _) => request.RequestUri!.ToString() == Url
-            ? ScriptedResponse.MovedPermanently(movedUrl)
-            : ScriptedResponse.Json("""{"name":"widget"}"""));
+        var mock = new HttpMock();
+        mock.ForGet(Url).RespondsWithStatus(HttpStatusCode.MovedPermanently).WithHeader("Location", movedUrl);
+        mock.ForGet(movedUrl).RespondsWithContent("""{"name":"widget"}""");
 
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
 
         // Act
         using JsonDocument document = await client.GetJsonAsync(Url);
 
         // Assert
         document!.RootElement.GetProperty("name").GetString().Should().Be("widget");
-        handler.Requests.Should().HaveCount(2).And.OnlyContain(request =>
+        mock.Requests.Should().HaveCount(2).And.OnlyContain(request =>
             request.Headers.Authorization != null && request.Headers.Authorization.Parameter == "secret-token");
     }
 
@@ -385,16 +423,19 @@ public class GitHubApiClientSpecs
     public async Task Does_not_follow_a_redirect_to_another_host()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((_, _) =>
-            ScriptedResponse.MovedPermanently("https://example.com/repos/acme/widget"));
+        var mock = new HttpMock();
+        mock.ForGet(Url)
+            .RespondsWithStatus(HttpStatusCode.MovedPermanently)
+            .WithHeader("Location", "https://example.com/repos/acme/widget");
 
-        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, "secret-token", responseCache: null,
+            mock.GetMessageHandler());
 
         // Act
         using JsonDocument document = await client.GetJsonAsync(Url);
 
         // Assert
         document.Should().BeNull();
-        handler.RequestedUrls.Should().Equal(Url);
+        mock.Requests.Should().ContainSingle().Which.Uri.Should().Be(new Uri(Url));
     }
 }

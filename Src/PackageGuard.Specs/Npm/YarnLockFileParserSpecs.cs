@@ -1,15 +1,14 @@
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Meziantou.Extensions.Logging.InMemory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core;
 using PackageGuard.Core.Npm;
 using PackageGuard.Core.Package;
-using PackageGuard.Specs.Common;
 using Pathy;
 
 namespace PackageGuard.Specs.Npm;
@@ -33,13 +32,14 @@ public class YarnLockFileParserSpecs
               resolved "https://registry.npmjs.org/yarn-spec-only-package/-/yarn-spec-only-package-1.0.0.tgz"
             """);
 
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.Host == "api.npmjs.org"
-                ? ScriptedResponse.Json("""{"downloads":42,"package":"yarn-spec-only-package"}""")
-                : ScriptedResponse.Json(
-                    """{"name":"yarn-spec-only-package","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}"""));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.npmjs.org/downloads/*")
+            .RespondsWithContent("""{"downloads":42,"package":"yarn-spec-only-package"}""");
 
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        mock.ForGet("https://registry.npmjs.org/yarn-spec-only-package").RespondsWithContent(
+            """{"name":"yarn-spec-only-package","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}""");
+
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new YarnLockFileParser(fetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 
@@ -186,9 +186,10 @@ public class YarnLockFileParserSpecs
               integrity sha512-locked-artifact
             """);
 
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"versions":{"1.2.3":{"scripts":{"preinstall":"node prepare.js"}}}}"""));
-        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(
+            """{"versions":{"1.2.3":{"scripts":{"preinstall":"node prepare.js"}}}}""");
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 
@@ -227,8 +228,9 @@ public class YarnLockFileParserSpecs
               checksum: locked-checksum
             """);
 
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json("""{"versions":{"1.2.3":{}}}"""));
-        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.yarnpkg.com/*").RespondsWithContent("""{"versions":{"1.2.3":{}}}""");
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 
@@ -266,9 +268,10 @@ public class YarnLockFileParserSpecs
               resolved "https://registry.yarnpkg.com/multi-version-package/-/multi-version-package-4.1.2.tgz"
             """);
 
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"versions":{"1.7.0":{},"4.1.2":{}}}"""));
-        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.yarnpkg.com/*").RespondsWithContent(
+            """{"versions":{"1.7.0":{},"4.1.2":{}}}""");
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 
@@ -309,9 +312,10 @@ public class YarnLockFileParserSpecs
               resolution: "multi-version-package@npm:4.1.2"
             """);
 
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"versions":{"1.7.0":{},"4.1.2":{}}}"""));
-        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.yarnpkg.com/*").RespondsWithContent(
+            """{"versions":{"1.7.0":{},"4.1.2":{}}}""");
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 
@@ -351,9 +355,10 @@ public class YarnLockFileParserSpecs
               resolved "https://registry.yarnpkg.com/@scope/real-package/-/real-package-7.0.0.tgz"
             """);
 
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"versions":{"4.2.3":{},"7.0.0":{}}}"""));
-        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.yarnpkg.com/*").RespondsWithContent(
+            """{"versions":{"4.2.3":{},"7.0.0":{}}}""");
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 
@@ -394,9 +399,10 @@ public class YarnLockFileParserSpecs
               resolution: "@scope/real-package@npm:7.0.0"
             """);
 
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"versions":{"4.2.3":{},"7.0.0":{}}}"""));
-        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.yarnpkg.com/*").RespondsWithContent(
+            """{"versions":{"4.2.3":{},"7.0.0":{}}}""");
+        var metadataFetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         var parser = new YarnLockFileParser(metadataFetcher, NullLogger.Instance);
         var packages = new PackageInfoCollection(NullLogger.Instance);
 

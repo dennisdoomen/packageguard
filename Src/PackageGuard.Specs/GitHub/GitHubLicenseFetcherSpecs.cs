@@ -1,30 +1,32 @@
 using System;
-using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.CSharp.FetchingStrategies;
 using PackageGuard.Core.GitHub;
 using PackageGuard.Core.Package;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.GitHub;
 
 [TestClass]
 public class GitHubLicenseFetcherSpecs
 {
+    private const string RepositoryUrl = "https://api.github.com/repos/acme/widget";
     private const string LicenseBody = """{"license":{"spdx_id":"MIT"}}""";
 
     [TestMethod]
     public async Task Resolves_the_spdx_identifier_of_a_github_repository()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(LicenseBody));
+        var mock = new HttpMock();
+        mock.ForGet(RepositoryUrl).RespondsWithContent(LicenseBody);
         PackageInfo package = CreatePackage();
 
         // Act
-        await FetchAsync(handler, package);
+        await FetchAsync(mock, package);
 
         // Assert
         package.License.Should().Be("MIT");
@@ -35,13 +37,13 @@ public class GitHubLicenseFetcherSpecs
     public async Task Treats_a_repository_without_an_asserted_license_as_unresolved()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.Json("""{"license":{"spdx_id":"NOASSERTION"}}"""));
+        var mock = new HttpMock();
+        mock.ForGet(RepositoryUrl).RespondsWithContent("""{"license":{"spdx_id":"NOASSERTION"}}""");
 
         PackageInfo package = CreatePackage();
 
         // Act
-        await FetchAsync(handler, package);
+        await FetchAsync(mock, package);
 
         // Assert
         package.License.Should().BeNull();
@@ -51,28 +53,31 @@ public class GitHubLicenseFetcherSpecs
     public async Task Retries_a_license_lookup_that_hits_the_secondary_rate_limit()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((_, attempt) => attempt == 1
-            ? ScriptedResponse.SecondaryRateLimited()
-            : ScriptedResponse.Json(LicenseBody));
+        var mock = new HttpMock();
+        mock.ForGet(RepositoryUrl)
+            .RespondsWithStatus(HttpStatusCode.Forbidden).WithHeader("retry-after", "0")
+            .ThenRespondsWithContent(LicenseBody);
 
         PackageInfo package = CreatePackage();
 
         // Act
-        await FetchAsync(handler, package);
+        await FetchAsync(mock, package);
 
         // Assert
         package.License.Should().Be("MIT", "the retry succeeded");
-        handler.RequestCount.Should().Be(2);
+        mock.Requests.Count.Should().Be(2);
     }
 
     [TestMethod]
     public async Task Leaves_the_license_unresolved_once_the_rate_limit_budget_is_spent()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() =>
-            ScriptedResponse.PrimaryRateLimited(TimeSpan.FromMinutes(45)));
+        var mock = new HttpMock();
+        mock.ForGet("https://api.github.com/repos/*")
+            .RespondsWithStatus(HttpStatusCode.Forbidden)
+            .WithRateLimit(remaining: 0, resetsIn: TimeSpan.FromMinutes(45));
 
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var fetcher = new GitHubLicenseFetcher(NullLogger.Instance, client);
 
         // Act
@@ -80,35 +85,37 @@ public class GitHubLicenseFetcherSpecs
         await fetcher.FetchLicenseAsync(CreatePackage("Contoso.Gadget", "https://github.com/contoso/gadget"));
 
         // Assert
-        handler.RequestCount.Should().Be(1, "the second package should not be attempted at all");
+        mock.Requests.Count.Should().Be(1, "the second package should not be attempted at all");
     }
 
     [TestMethod]
     public async Task Ignores_a_package_whose_repository_is_not_on_github()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(LicenseBody));
+        var mock = new HttpMock();
+        mock.ForGet(RepositoryUrl).RespondsWithContent(LicenseBody);
         PackageInfo package = CreatePackage("Acme.Widget", "https://gitlab.com/acme/widget");
 
         // Act
-        await FetchAsync(handler, package);
+        await FetchAsync(mock, package);
 
         // Assert
         package.License.Should().BeNull();
-        handler.RequestCount.Should().Be(0);
+        mock.Requests.Should().BeEmpty();
     }
 
     [TestMethod]
     public async Task Reads_the_license_from_the_repository_resource_that_risk_enrichment_needs_as_well()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(LicenseBody));
+        var mock = new HttpMock();
+        mock.ForGet(RepositoryUrl).RespondsWithContent(LicenseBody);
 
         // Act
-        await FetchAsync(handler, CreatePackage());
+        await FetchAsync(mock, CreatePackage());
 
         // Assert
-        handler.RequestedUrls.Single().Should().Be("https://api.github.com/repos/acme/widget",
+        mock.Requests.Should().ContainSingle().Which.Uri.Should().Be(new Uri(RepositoryUrl),
             "asking the dedicated license endpoint would spend a request on what this response already carries");
     }
 
@@ -116,18 +123,19 @@ public class GitHubLicenseFetcherSpecs
     public async Task Strips_the_git_suffix_from_a_repository_url()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(LicenseBody));
+        var mock = new HttpMock();
+        mock.ForGet(RepositoryUrl).RespondsWithContent(LicenseBody);
 
         // Act
-        await FetchAsync(handler, CreatePackage("Acme.Widget", "https://github.com/acme/widget.git"));
+        await FetchAsync(mock, CreatePackage("Acme.Widget", "https://github.com/acme/widget.git"));
 
         // Assert
-        handler.RequestedUrls.Single().Should().Be("https://api.github.com/repos/acme/widget");
+        mock.Requests.Should().ContainSingle().Which.Uri.Should().Be(new Uri(RepositoryUrl));
     }
 
-    private static async Task FetchAsync(ScriptedHttpMessageHandler handler, PackageInfo package)
+    private static async Task FetchAsync(HttpMock mock, PackageInfo package)
     {
-        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, handler);
+        using var client = new GitHubApiClient(NullLogger.Instance, apiKey: null, responseCache: null, mock.GetMessageHandler());
         var fetcher = new GitHubLicenseFetcher(NullLogger.Instance, client);
         await fetcher.FetchLicenseAsync(package);
     }

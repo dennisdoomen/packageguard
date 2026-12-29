@@ -1,14 +1,12 @@
+using System;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
-using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Mockly;
 using PackageGuard.Core.Npm;
 using PackageGuard.Core.Package;
-using PackageGuard.Specs.Common;
 
 namespace PackageGuard.Specs.Npm;
 
@@ -26,15 +24,16 @@ public class NpmRegistryMetadataFetcherSpecs
     public async Task Downloads_the_registry_document_of_a_package_only_once()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(Packument));
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(Packument);
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
 
         // Act
         await fetcher.FetchMetadataAsync(CreatePackage("4.17.15"));
         await fetcher.FetchMetadataAsync(CreatePackage("4.17.21"));
 
         // Assert
-        handler.RequestCount.Should().Be(1,
+        mock.Requests.Count.Should().Be(1,
             "a package referenced at two versions describes both from one registry document");
     }
 
@@ -42,8 +41,9 @@ public class NpmRegistryMetadataFetcherSpecs
     public async Task Reads_the_version_specific_metadata_of_each_referenced_version()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(Packument));
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(Packument);
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo older = CreatePackage("4.17.15");
         PackageInfo newer = CreatePackage("4.17.21");
 
@@ -52,9 +52,9 @@ public class NpmRegistryMetadataFetcherSpecs
         await fetcher.FetchMetadataAsync(newer);
 
         // Assert
-        older.PublishedAt.Should().Be(new System.DateTimeOffset(2019, 7, 19, 0, 0, 0, System.TimeSpan.Zero));
+        older.PublishedAt.Should().Be(new DateTimeOffset(2019, 7, 19, 0, 0, 0, TimeSpan.Zero));
         older.IsMinorVersionBehindLatest.Should().BeTrue("4.17.21 is the latest version");
-        newer.PublishedAt.Should().Be(new System.DateTimeOffset(2021, 2, 20, 0, 0, 0, System.TimeSpan.Zero));
+        newer.PublishedAt.Should().Be(new DateTimeOffset(2021, 2, 20, 0, 0, 0, TimeSpan.Zero));
         newer.IsMinorVersionBehindLatest.Should().BeFalse("this is the latest version");
     }
 
@@ -78,8 +78,9 @@ public class NpmRegistryMetadataFetcherSpecs
               }
             }
             """;
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(packument));
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(packument);
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("1.0.0", "with-scripts");
 
         // Act
@@ -106,8 +107,9 @@ public class NpmRegistryMetadataFetcherSpecs
               }
             }
             """;
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(packument));
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(packument);
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("1.0.0", "empty-scripts");
 
         // Act
@@ -131,8 +133,9 @@ public class NpmRegistryMetadataFetcherSpecs
               }
             }
             """;
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(packument));
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(packument);
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("1.0.0", "with-scripts");
 
         // Act
@@ -147,10 +150,11 @@ public class NpmRegistryMetadataFetcherSpecs
     public async Task Reads_a_license_that_the_registry_describes_as_an_object()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"name":"legacy","license":{"type":"MIT","url":"https://example.com/license"},"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"license":{"type":"MIT","url":"https://example.com/license"}}}}"""));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(
+            """{"name":"legacy","license":{"type":"MIT","url":"https://example.com/license"},"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{"license":{"type":"MIT","url":"https://example.com/license"}}}}""");
 
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("1.0.0", "legacy");
 
         // Act
@@ -164,10 +168,11 @@ public class NpmRegistryMetadataFetcherSpecs
     public async Task Builds_a_browsable_license_url_from_an_ssh_repository()
     {
         // Arrange
-        var handler = ScriptedHttpMessageHandler.AlwaysReturns(() => ScriptedResponse.Json(
-            """{"name":"source-map","license":"BSD-3-Clause","repository":{"type":"git","url":"git+ssh://git@github.com/mozilla/source-map.git"},"dist-tags":{"latest":"0.6.1"},"versions":{"0.6.1":{}}}"""));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(
+            """{"name":"source-map","license":"BSD-3-Clause","repository":{"type":"git","url":"git+ssh://git@github.com/mozilla/source-map.git"},"dist-tags":{"latest":"0.6.1"},"versions":{"0.6.1":{}}}""");
 
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo package = CreatePackage("0.6.1", "source-map");
 
         // Act
@@ -182,12 +187,12 @@ public class NpmRegistryMetadataFetcherSpecs
     public async Task Resolves_the_download_counts_of_several_packages_in_one_request()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.Host == "api.npmjs.org"
-                ? ScriptedResponse.Json("""{"lodash":{"downloads":42},"express":{"downloads":7}}""")
-                : ScriptedResponse.Json(Packument));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(Packument);
+        mock.ForGet("https://api.npmjs.org/downloads/*")
+            .RespondsWithContent("""{"lodash":{"downloads":42},"express":{"downloads":7}}""");
 
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo lodash = CreatePackage("4.17.21");
         PackageInfo express = CreatePackage("4.17.21", "express");
 
@@ -198,7 +203,7 @@ public class NpmRegistryMetadataFetcherSpecs
         await fetcher.ResolveDownloadCountsAsync();
 
         // Assert
-        handler.RequestedUrls.Count(url => url.Contains("api.npmjs.org")).Should().Be(1,
+        mock.Requests.Count(request => request.Host == "api.npmjs.org").Should().Be(1,
             "the downloads API takes a list of names");
 
         lodash.DownloadCount.Should().Be(42);
@@ -209,12 +214,11 @@ public class NpmRegistryMetadataFetcherSpecs
     public async Task Asks_for_a_scoped_package_on_its_own()
     {
         // Arrange
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-            request.RequestUri!.Host == "api.npmjs.org"
-                ? ScriptedResponse.Json("""{"downloads":11}""")
-                : ScriptedResponse.Json(Packument));
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(Packument);
+        mock.ForGet("https://api.npmjs.org/downloads/*").RespondsWithContent("""{"downloads":11}""");
 
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo scoped = CreatePackage("4.17.21", "@acme/widget");
         await fetcher.FetchMetadataAsync(scoped);
 
@@ -229,25 +233,13 @@ public class NpmRegistryMetadataFetcherSpecs
     public async Task Retries_a_download_count_lookup_that_the_downloads_api_throttled()
     {
         // Arrange
-        int downloadRequests = 0;
-        var handler = new ScriptedHttpMessageHandler((request, _) =>
-        {
-            if (request.RequestUri!.Host != "api.npmjs.org")
-            {
-                return ScriptedResponse.Json(Packument);
-            }
+        var mock = new HttpMock();
+        mock.ForGet("https://registry.npmjs.org/*").RespondsWithContent(Packument);
+        mock.ForGet("https://api.npmjs.org/downloads/*")
+            .RespondsWithRateLimit(retryAfter: TimeSpan.FromSeconds(1))
+            .ThenRespondsWithContent("""{"downloads":11}""");
 
-            if (Interlocked.Increment(ref downloadRequests) > 1)
-            {
-                return ScriptedResponse.Json("""{"downloads":11}""");
-            }
-
-            HttpResponseMessage throttled = new(HttpStatusCode.TooManyRequests);
-            throttled.Headers.TryAddWithoutValidation("retry-after", "1");
-            return throttled;
-        });
-
-        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, new HttpClient(handler));
+        var fetcher = new NpmRegistryMetadataFetcher(NullLogger.Instance, mock.GetClient());
         PackageInfo scoped = CreatePackage("4.17.21", "@acme/widget");
         await fetcher.FetchMetadataAsync(scoped);
 
