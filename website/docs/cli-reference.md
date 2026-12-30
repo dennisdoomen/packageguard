@@ -53,8 +53,11 @@ Supports all common options, plus:
 | `--treat-deny-as-warning` | `PACKAGEGUARD_DENY_AS_WARNING` | Report denied packages as warnings instead of failing. Enabled when the environment variable is set to anything other than `false`. |
 | `--use-caching` | | Keep package, license and risk data in a cache between runs. See [Caching](./caching-and-rate-limits.md#caching). |
 | `--cache-file-path` | `.packageguard/cache.bin` | Where to store the cache. |
+| `--pr`, `--pull-request` | detected | Make the scan of a pull request faster by skipping it if no packages change, and by reusing cached risk data regardless of its age. Turns on `--use-caching`. Cannot be combined with `--refresh-risk-cache`. See [Pull requests](./ci-integration.md#pull-requests). |
+| `--no-pr`, `--no-pull-request` | | Always run a full scan, even if PackageGuard detects a pull request. |
+| `--pr-base`, `--pull-request-base` | detected | The branch or commit that a pull request is compared with. |
 | `--report-risk [PATH]` | | Show a risk summary and write HTML and SARIF reports. Optionally give a folder or file name. See [Risk reports](./risk-metrics.md). |
-| `--risk-cache-max-age-hours` | `24` | How long cached risk data stays fresh. |
+| `--risk-cache-max-age-hours` | `24` | How long cached risk data stays fresh. There is no limit for a pull request, unless you use this option. |
 | `--refresh-risk-cache` | | Collect all risk data again, ignoring the cached risk data. |
 | `--sbom` | | Write a Software Bill of Materials in `cyclonedx` or `spdx` format. Requires `--sbom-output`. See [SBOM](./sbom.md). |
 | `--sbom-output` | | The file to write the SBOM to. |

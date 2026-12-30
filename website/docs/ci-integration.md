@@ -97,6 +97,76 @@ Committed cache files get old. Risk data older than 24 hours is collected again,
 
 Every run saves a new copy, and `restore-keys` makes the next run start from the most recent one. `if: always()` also saves the cache when PackageGuard fails the build.
 
+## Pull requests
+
+Most pull requests change few packages or none, so there is little reason to collect the risk data of all the others again. In a build of a pull request, PackageGuard therefore:
+
+- skips the scan if no file changed that affects the packages or the policy,
+- reuses the cached risk data of a package regardless of its age,
+- looks up every package version that is not in the cache yet, such as one that the pull request adds or upgrades, and
+- still checks the policy for every package, unless it skips the scan.
+
+Reusing cached data only saves time when you pass `--use-caching` and the build [restores the cache](#caching-in-ci) first.
+
+### Detection
+
+GitHub Actions and Azure Pipelines report the target branch of a pull request, so PackageGuard detects it automatically. These options change that:
+
+| Option | Effect |
+| --- | --- |
+| `--no-pr` | Always run a full scan. |
+| `--pr` | Treat the run as a pull request, for example in another CI system. Also turns on `--use-caching`. |
+| `--pr-base` | The branch or commit to compare with, for example `--pr --pr-base origin/main`. |
+
+If you pass `--refresh-risk-cache` or `--risk-cache-max-age-hours`, a detected pull request does not change how old the reused risk data may be.
+
+### When the scan is skipped
+
+PackageGuard compares the working directory with the point where the pull request branched off. It runs the scan if one of these files changed anywhere in the repository:
+
+- project and solution files, and `.props` and `.targets` files,
+- `NuGet.config`, `global.json` and `packages.lock.json`,
+- `package.json`, the lock files of npm, Yarn and pnpm, and their configuration files, and
+- the PackageGuard configuration files, including the one you pass with `--config-path`.
+
+It also runs the scan if it cannot determine what changed. Git needs the history for that, so check out the full history:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+```
+
+A scan with `--sbom` is never skipped, because a later step may need the file. For the same reason, a scan with `--report-risk` is only skipped if you pass `--pr` yourself. If you do, only upload the reports when they exist:
+
+```yaml
+- name: Upload SARIF file
+  if: always() && hashFiles('PackageGuardReports/*.sarif') != ''
+```
+
+### Keep a scheduled full scan
+
+:::warning
+
+The scan of a pull request does not find vulnerabilities that were published after a package was cached. Always combine it with a scheduled full scan of your main branch.
+
+:::
+
+Run that scheduled scan with `--refresh-risk-cache`, and save the cache afterwards. New pull requests then start with recent data:
+
+```yaml
+on:
+  schedule:
+    - cron: '0 3 * * *'
+
+# ... restore the cache ...
+
+- name: Run PackageGuard
+  run: packageguard . --use-caching --refresh-risk-cache --report-risk PackageGuardReports/
+
+# ... save the cache ...
+```
+
 ## Adopting a policy step by step
 
 When you add PackageGuard to an existing codebase, or add a new rule, you may get more violations than you can fix at once. To keep the build green while you work through them:

@@ -44,6 +44,14 @@ public sealed class AnalyzeCommand(ILogger logger) : AsyncCommand<AnalyzeCommand
             logger.LogInformation("Verbose logging enabled — debug-level output is active");
         }
 
+        if (!await IsScanRequiredAsync(settings))
+        {
+            AnsiConsole.MarkupLine(
+                "[green3_1]Skipped the scan, because this pull request does not change any packages or the policy.[/]");
+
+            return SuccessExitCode;
+        }
+
         var analyzer = BuildAnalyzer(logger, settings);
         var sourceWarningReporter = new NuGetSourceWarningReporter(logger);
         analyzer.OnNuGetProjectAnalyzed = sourceWarningReporter.CheckProject;
@@ -96,6 +104,34 @@ public sealed class AnalyzeCommand(ILogger logger) : AsyncCommand<AnalyzeCommand
         }
 
         return exitCode;
+    }
+
+    /// <summary>
+    /// Returns <c>false</c> when this is a pull request that cannot change the outcome of the scan.
+    /// </summary>
+    /// <remarks>
+    /// A requested SBOM always needs the scan, since later build steps expect that file. The same goes for a risk report,
+    /// unless the user explicitly asked for the faster scan.
+    /// </remarks>
+    private async Task<bool> IsScanRequiredAsync(AnalyzeCommandSettings settings)
+    {
+        if (settings.IsPullRequestDetected)
+        {
+            logger.LogInformation(
+                "Detected a pull request, so reusing cached risk data regardless of its age. Use --no-pr for a full scan");
+        }
+
+        bool canSkip = settings.PullRequest || settings is { IsPullRequestDetected: true, ReportRisk: false };
+        if (!canSkip || !string.IsNullOrWhiteSpace(settings.Sbom))
+        {
+            return true;
+        }
+
+        string path = Path.GetFullPath(string.IsNullOrEmpty(settings.ProjectPath) ? "." : settings.ProjectPath);
+        string directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path)!;
+
+        return await new PullRequestChanges(logger, directory).RequireScanAsync(
+            settings.PullRequestBase ?? PullRequestChanges.FindBaseFromEnvironment(), settings.ConfigPath);
     }
 
     private static ProjectAnalyzer BuildAnalyzer(ILogger logger, AnalyzeCommandSettings settings)

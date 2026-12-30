@@ -47,6 +47,9 @@ class Build : FalloutBuild
     [Secret]
     readonly string GitHubApiKey;
 
+    [Parameter("Collect all PackageGuard risk data again instead of reusing the cached data")]
+    readonly bool RefreshRiskCache;
+
     [Solution(GenerateProjects = true)]
     readonly Solution Solution;
 
@@ -169,6 +172,7 @@ class Build : FalloutBuild
             DotNetRun(s => configurator(s)
                 .SetProcessEnvironmentVariable(PackageGuardReportDirectoryEnvironmentVariable, reportDirectory)
                 .AddApplicationArguments("--report-risk")
+                .When(_ => RefreshRiskCache, ss => ss.AddApplicationArguments("--refresh-risk-cache"))
                 .AddApplicationArguments($"--configpath={RootDirectory / ".packageguard" / "config.json"}"));
 
             Information("Running PackageGuard without explicit config path:");
