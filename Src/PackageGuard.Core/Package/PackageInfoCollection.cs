@@ -197,8 +197,9 @@ public class PackageInfoCollection(ILogger logger, AnalyzerSettings? settings = 
     }
 
     /// <summary>
-    /// Returns the existing cached entry for <paramref name="packageKey"/> after clearing its metadata when it expired
-    /// and merging state from <paramref name="package"/> into it, or adds <paramref name="package"/> to the cache and returns it directly.
+    /// Returns the existing cached entry for <paramref name="packageKey"/> after expiring its risk data when it is too
+    /// old and merging state from <paramref name="package"/> into it, or adds <paramref name="package"/> to the cache
+    /// and returns it directly.
     /// </summary>
     private PackageInfo GetOrAddCachedPackage(string packageKey, PackageInfo package)
     {
@@ -208,10 +209,11 @@ public class PackageInfoCollection(ILogger logger, AnalyzerSettings? settings = 
             return package;
         }
 
-        // The npm parsers add packages without calling Find first, so an expired entry has to be caught here as well
+        // The npm parsers add packages without calling Find first, so an expired entry has to be caught here as well.
+        // They contact the registry afterwards, so the old metadata is kept in case that fails.
         if (!ShouldReuseCachedPackage(existingPackage))
         {
-            existingPackage.InvalidateCachedMetadata();
+            existingPackage.ExpireRiskData();
         }
 
         DiscardScriptEvidenceOfOtherArtifact(existingPackage, package);

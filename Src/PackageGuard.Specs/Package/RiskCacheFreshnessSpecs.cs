@@ -146,18 +146,17 @@ public class RiskCacheFreshnessSpecs
         string cachePath = CreateCachePath();
         PackageInfo cachedPackage = CreateNpmPackage();
         cachedPackage.CacheUpdatedAt = DateTimeOffset.UtcNow.AddDays(-3);
-        cachedPackage.HasOsvRiskData = true;
         await WriteCacheAsync(cachePath, cachedPackage);
 
         var collection = new PackageInfoCollection(NullLogger.Instance, CreateSettings());
         await collection.TryInitializeFromCache(cachePath);
-        collection.Add(CreateNpmPackage()).RepositoryUrl = "https://github.com/some/bogus";
+        collection.Add(CreateNpmPackage()).HasOsvRiskData = true;
 
         // Act
         PackageInfo package = collection.Add(CreateNpmPackage());
 
         // Assert
-        package.RepositoryUrl.Should().Be("https://github.com/some/bogus");
+        package.HasOsvRiskData.Should().BeTrue("the risk signals were already collected during this run");
     }
 
     [TestMethod]
