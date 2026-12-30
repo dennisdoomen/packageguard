@@ -880,6 +880,19 @@ public partial class PackageInfo
     internal void InvalidateCachedMetadata()
     {
         ClearRegistryMetadata();
+        ExpireRiskData();
+    }
+
+    /// <summary>
+    /// Makes sure that the risk signals are collected again, but keeps the metadata that was read from the registry until
+    /// newer values replace it.
+    /// </summary>
+    /// <remarks>
+    /// Without a <see cref="CacheUpdatedAt"/>, the entry counts as not yet refreshed, and gets a new time stamp when the
+    /// cache is written.
+    /// </remarks>
+    internal void ExpireRiskData()
+    {
         ClearRiskData();
         CacheUpdatedAt = null;
     }

@@ -52,9 +52,10 @@ public class NpmRegistryMetadataFetcher
     private static readonly Lock PackumentLock = new();
 
     /// <summary>
-    /// The packages whose download count still has to be looked up.
+    /// The packages whose download count still has to be looked up. A package that is listed more than once in a lock file
+    /// is only looked up once.
     /// </summary>
-    private readonly List<PackageInfo> pendingDownloadCounts = [];
+    private readonly HashSet<PackageInfo> pendingDownloadCounts = [];
 
     /// <summary>
     /// Guards access to <see cref="pendingDownloadCounts"/>.
@@ -230,12 +231,9 @@ public class NpmRegistryMetadataFetcher
                                                  latestVersion > currentVersion;
         }
 
-        if (package is { PublishedAt: not null, LatestStablePublishedAt: not null } &&
-            package.LatestStablePublishedAt.Value > package.PublishedAt.Value)
-        {
-            package.VersionUpdateLagDays =
-                (package.LatestStablePublishedAt.Value - package.PublishedAt.Value).TotalDays;
-        }
+        package.VersionUpdateLagDays = package.LatestStablePublishedAt > package.PublishedAt
+            ? (package.LatestStablePublishedAt - package.PublishedAt)?.TotalDays
+            : null;
     }
 
     /// <summary>
@@ -334,11 +332,11 @@ public class NpmRegistryMetadataFetcher
             logger.LogDebug("Found repository URL for {Name}: {Url}", package.Name, package.RepositoryUrl);
         }
 
-        if (currentVersionMetadata.ValueKind == JsonValueKind.Object &&
-            currentVersionMetadata.TryGetProperty("deprecated", out JsonElement deprecatedElement))
-        {
-            package.IsDeprecated = !string.IsNullOrWhiteSpace(deprecatedElement.GetString());
-        }
+        // The registry drops this property when a deprecation is withdrawn, so a cached value must not survive that
+        package.IsDeprecated = currentVersionMetadata.ValueKind == JsonValueKind.Object &&
+                               currentVersionMetadata.TryGetProperty("deprecated", out JsonElement deprecatedElement)
+            ? !string.IsNullOrWhiteSpace(deprecatedElement.GetString())
+            : null;
 
         // Extract license URL if available (some packages have this)
         if (package.LicenseUrl is null)

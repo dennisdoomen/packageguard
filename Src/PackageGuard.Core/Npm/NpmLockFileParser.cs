@@ -101,7 +101,8 @@ internal class NpmLockFileParser
             packageInfo.TrackAsUsedInProject(lockFilePath.Directory);
 
             // Fetch scripts for positive lockfile markers and resolve unknown (absent marker) script status.
-            if (packageInfo.HasInstallScripts != false ||
+            // A package without a cache time stamp is new or has expired, so its metadata may be outdated.
+            if (packageInfo.CacheUpdatedAt is null || packageInfo.HasInstallScripts != false ||
                 packageInfo.License is null || packageInfo.RepositoryUrl is null || packageInfo.LicenseUrl is null)
             {
                 await metadataFetcher.FetchMetadataAsync(packageInfo);
